@@ -1,0 +1,143 @@
+import Dexie, { type EntityTable } from 'dexie';
+import type { DefaultSchedulerCard, DefaultSchedulerRevlog } from 'ts-fsrs';
+
+export interface StoredGame {
+  id?: number;
+  pgn: string;
+  headers: Record<string, string>;
+  white: string;
+  black: string;
+  result: string;
+  event: string;
+  date: string;
+  importedAt: number;
+}
+
+export interface PuzzleRecord {
+  id: string;
+  fen: string;
+  moves: string[];
+  rating: number;
+  themes: string[];
+  openingTags?: string[];
+}
+
+export interface PuzzleAttempt {
+  id?: number;
+  puzzleId: string;
+  result: 'solved' | 'abandoned';
+  timeMs: number;
+  mistakes: number;
+  date: string;
+  mode: 'solve' | 'woodpecker';
+  setId?: number;
+  cycle?: number;
+}
+
+export interface PuzzleReviewHistoryEntry {
+  id: string;
+  reviewedAt: Date;
+  grade: 1 | 2 | 3 | 4;
+  timeMs: number;
+  mistakes: number;
+  wasNew: boolean;
+  previousCard: DefaultSchedulerCard;
+  revlog: DefaultSchedulerRevlog;
+}
+
+export interface PuzzleReviewCard {
+  puzzleId: string;
+  card: DefaultSchedulerCard;
+  dueAt: Date;
+  history: PuzzleReviewHistoryEntry[];
+}
+
+export interface PuzzleStudySettings {
+  id: 'puzzle-study';
+  dailyNewLimit: number;
+  newCountDate: string;
+  newCount: number;
+}
+
+export interface WoodpeckerCycle {
+  number: number;
+  durationMs: number;
+  mistakesByPuzzle: Record<string, number>;
+  completedAt: string;
+}
+
+export interface WoodpeckerSet {
+  id?: number;
+  name: string;
+  puzzleIds: string[];
+  currentIndex: number;
+  cycle: number;
+  cycleStartedAt?: number;
+  cycleMistakes: Record<string, number>;
+  cycles: WoodpeckerCycle[];
+  createdAt: number;
+}
+
+class PocketBoardDatabase extends Dexie {
+  games!: EntityTable<StoredGame, 'id'>;
+  puzzles!: EntityTable<PuzzleRecord, 'id'>;
+  attempts!: EntityTable<PuzzleAttempt, 'id'>;
+  woodpeckerSets!: EntityTable<WoodpeckerSet, 'id'>;
+  reviewCards!: EntityTable<PuzzleReviewCard, 'puzzleId'>;
+  studySettings!: EntityTable<PuzzleStudySettings, 'id'>;
+
+  constructor() {
+    super('pocket-board');
+    this.version(1).stores({
+      games: '++id, white, black, event, date, importedAt',
+    });
+    this.version(2).stores({
+      games: '++id, white, black, event, date, importedAt',
+      puzzles: '&id, rating, *themes',
+      attempts: '++id, puzzleId, date, mode, setId, cycle',
+      woodpeckerSets: '++id, name, createdAt',
+    });
+    this.version(3).stores({
+      games: '++id, white, black, event, date, importedAt',
+      puzzles: '&id, rating, *themes',
+      attempts: '++id, puzzleId, date, mode, setId, cycle',
+      woodpeckerSets: '++id, name, createdAt',
+      reviewCards: '&puzzleId, dueAt',
+      studySettings: '&id',
+    });
+  }
+}
+
+export const db = new PocketBoardDatabase();
+
+export function toStoredGame(pgn: string, headers: Record<string, string>): StoredGame {
+  return {
+    pgn,
+    headers,
+    white: headers.White || 'Unknown',
+    black: headers.Black || 'Unknown',
+    result: headers.Result || '*',
+    event: headers.Event || 'Unlabelled game',
+    date: headers.Date || '',
+    importedAt: Date.now(),
+  };
+}
+
+export async function restoreGames(
+  games: StoredGame[],
+  reviewCards?: PuzzleReviewCard[],
+  studySettings?: PuzzleStudySettings[],
+) {
+  await db.transaction('rw', db.games, db.reviewCards, db.studySettings, async () => {
+    await db.games.clear();
+    await db.games.bulkAdd(games.map(({ id: _id, ...game }) => game));
+    if (reviewCards) {
+      await db.reviewCards.clear();
+      if (reviewCards.length) await db.reviewCards.bulkPut(reviewCards);
+    }
+    if (studySettings) {
+      await db.studySettings.clear();
+      if (studySettings.length) await db.studySettings.bulkPut(studySettings);
+    }
+  });
+}
