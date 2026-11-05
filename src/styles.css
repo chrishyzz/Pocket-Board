@@ -528,8 +528,10 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .analysis-toolbar-actions .analysis-export { min-height: 40px; padding-right: 12px; padding-left: 12px; font-size: 11px; }
 .analysis-game-heading { max-width: none; margin-bottom: 10px; }
 .analysis-save-status { max-width: none; min-height: 25px; }
-.analysis-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+.analysis-layout { display: grid; max-width: 760px; grid-template-columns: minmax(0, 1fr); gap: 18px; margin: 0 auto; align-items: start; }
 .analysis-board-column, .analysis-sidebar { min-width: 0; }
+.analysis-board-column .engine-controls { margin: 0 0 10px; }
+.analysis-board-column .move-annotation-panel { margin: 14px 0 0; padding: 13px; border: 1px solid #2c3235; border-radius: 4px; background: #15191d; }
 .analysis-engine-board { width: 100%; }
 .analysis-engine-board > .board-frame { width: 100%; max-width: none; margin: 0; }
 .analysis-board-controls { width: 100%; max-width: none; grid-template-columns: repeat(2, 36px) minmax(38px, 1fr) repeat(2, 36px) 48px; margin: 7px 0 0; }
@@ -545,8 +547,7 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .analysis-sidebar .analysis-headers { max-width: none; margin-top: 14px; padding: 13px; border: 1px solid #2c3235; border-radius: 4px; background: #15191d; }
 
 @media (min-width: 900px) {
-  .analysis-layout { grid-template-columns: minmax(0, 1.12fr) minmax(340px, .88fr); gap: 24px; }
-  .analysis-board-column { position: sticky; top: 16px; }
+  .analysis-layout { gap: 24px; }
   .analysis-sidebar .analysis-move-list-section { padding: 15px; }
   .analysis-move-list { max-height: 48vh; }
 }
