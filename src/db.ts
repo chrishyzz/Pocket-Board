@@ -18,8 +18,19 @@ export interface PuzzleRecord {
   fen: string;
   moves: string[];
   rating: number;
+  ratingDeviation: number;
+  popularity: number;
+  nbPlays: number;
   themes: string[];
-  openingTags?: string[];
+  gameUrl: string;
+  openingTags: string[];
+  dailyDate?: number;
+}
+
+export interface PuzzleCatalogMetadata {
+  id: 'puzzles';
+  version: number;
+  puzzleCount: number;
 }
 
 export interface PuzzleAttempt {
@@ -85,6 +96,7 @@ class PocketBoardDatabase extends Dexie {
   woodpeckerSets!: EntityTable<WoodpeckerSet, 'id'>;
   reviewCards!: EntityTable<PuzzleReviewCard, 'puzzleId'>;
   studySettings!: EntityTable<PuzzleStudySettings, 'id'>;
+  puzzleCatalogMetadata!: EntityTable<PuzzleCatalogMetadata, 'id'>;
 
   constructor() {
     super('pocket-board');
@@ -104,6 +116,15 @@ class PocketBoardDatabase extends Dexie {
       woodpeckerSets: '++id, name, createdAt',
       reviewCards: '&puzzleId, dueAt',
       studySettings: '&id',
+    });
+    this.version(4).stores({
+      games: '++id, white, black, event, date, importedAt',
+      puzzles: '&id, rating, *themes, *openingTags',
+      attempts: '++id, puzzleId, date, mode, setId, cycle',
+      woodpeckerSets: '++id, name, createdAt',
+      reviewCards: '&puzzleId, dueAt',
+      studySettings: '&id',
+      puzzleCatalogMetadata: '&id',
     });
   }
 }

@@ -192,6 +192,12 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .puzzle-session-heading h2 { margin: 0; font-size: 18px; text-transform: capitalize; }
 .puzzle-progress { margin: 0 0 5px; color: var(--gold); font-size: 9px; font-weight: 700; letter-spacing: 1.1px; }
 .puzzle-rating { padding: 6px 9px; border: 1px solid #393d3c; color: #c1c4bd; font-size: 11px; font-variant-numeric: tabular-nums; }
+.puzzle-category-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: -3px 0 8px; }
+.puzzle-category-label { margin-right: 2px; color: #858d8d; font-size: 9px; }
+.puzzle-category-tag { padding: 4px 6px; border: 1px solid #34393a; border-radius: 3px; color: #c5c6bf; font-size: 9px; }
+.puzzle-source-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 7px; color: #818989; font-size: 9px; }
+.puzzle-source-meta a { color: var(--gold); text-decoration: none; }
+.puzzle-source-meta a:hover { text-decoration: underline; }
 .puzzle-feedback { min-height: 33px; display: flex; align-items: center; color: #a7adab; font-size: 12px; }
 .puzzle-feedback.wrong { color: var(--red); }
 .puzzle-feedback.correct, .puzzle-feedback.solved { color: var(--green); }
@@ -202,6 +208,24 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .puzzle-next { width: 100%; margin-top: 14px; justify-content: space-between; }
 .puzzle-next span { font-size: 19px; }
 .puzzle-give-up { width: 100%; min-height: 43px; margin-top: 8px; color: #9ca3a2; font-size: 11px; }
+.puzzle-solving-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.puzzle-solving-actions > button { min-height: 39px; padding: 0 11px; border: 1px solid #343a3d; border-radius: 3px; background: #171b1f; color: #c9cbc5; cursor: pointer; font-size: 11px; }
+.puzzle-solving-actions > button:hover:not(:disabled) { border-color: #786643; color: var(--gold); }
+.puzzle-solving-actions > button:disabled { opacity: .48; cursor: default; }
+.puzzle-solving-actions > .puzzle-mode-toggle.active { border-color: #806d49; background: #28251e; color: var(--gold); }
+.puzzle-solving-actions > .puzzle-give-up { width: auto; min-height: 39px; margin: 0 0 0 auto; padding: 0 11px; color: #9ca3a2; }
+.puzzle-hint { margin: 0; padding: 9px 0 2px; color: var(--gold); font-size: 11px; }
+.puzzle-solution { margin-top: 12px; padding: 12px; border: 1px solid #373b38; border-radius: 4px; background: #14181b; }
+.puzzle-solution-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 9px; }
+.puzzle-solution-heading strong { color: #e4e1d8; font: 15px Georgia, serif; }
+.puzzle-solution-heading span { color: #858d8d; font-size: 9px; }
+.puzzle-solution-notation { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; color: #d7d5cd; font: 13px Georgia, serif; line-height: 1.8; }
+.puzzle-solution-notation button { min-height: 31px; padding: 2px 5px; border: 0; border-radius: 3px; background: transparent; color: #e2e0d9; cursor: pointer; font: 14px Georgia, serif; }
+.puzzle-solution-notation button:hover, .puzzle-solution-notation button.selected { background: #393326; color: var(--gold); }
+.puzzle-solution-notation > button:first-child { color: #9ca3a2; font: 10px ui-sans-serif, system-ui, sans-serif; }
+.puzzle-notation-move { display: inline-flex; align-items: center; gap: 2px; }
+.puzzle-notation-move small { color: #747c7d; font: 10px Georgia, serif; }
+.puzzle-solution-return { min-height: 34px; margin-top: 8px; padding: 0 8px; border: 1px solid #343a3d; border-radius: 3px; background: #171b1f; color: #b7b9b3; cursor: pointer; font-size: 10px; }
 .review-grade-picker { margin-top: 14px; padding: 11px 10px; border: 1px solid #34393a; border-radius: 4px; background: #14181c; }
 .review-grade-picker > span { display: block; margin-bottom: 8px; color: #969d9d; font-size: 10px; }
 .review-grade-picker > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
@@ -380,4 +404,44 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
   .analysis-save-status, .analysis-board-controls, .analysis-game-heading { max-width: 540px; margin-right: auto; margin-left: auto; }
   .analysis-move-list-section, .analysis-headers { max-width: 620px; margin-right: auto; margin-left: auto; }
   .free-board-screen > .board-frame, .free-board-editor { max-width: 540px; margin-right: auto; margin-left: auto; }
+}
+
+.analysis-app-shell { max-width: 1320px; }
+.analysis-app-shell > .screen:not(.analysis-board-screen) { max-width: 720px; margin-right: auto; margin-left: auto; }
+.analysis-board-screen { width: 100%; max-width: 1320px; padding-top: 17px; }
+.analysis-board-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.analysis-board-toolbar .back-link { flex: 0 0 auto; margin: 0; }
+.analysis-toolbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.analysis-toolbar-actions .analysis-toolbar-button,
+.analysis-toolbar-actions .analysis-export { min-height: 40px; padding-right: 12px; padding-left: 12px; font-size: 11px; }
+.analysis-game-heading { max-width: none; margin-bottom: 10px; }
+.analysis-save-status { max-width: none; min-height: 25px; }
+.analysis-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+.analysis-board-column, .analysis-sidebar { min-width: 0; }
+.analysis-engine-board { width: 100%; }
+.analysis-engine-board > .board-frame { width: 100%; max-width: none; margin: 0; }
+.analysis-board-controls { width: 100%; max-width: none; grid-template-columns: repeat(2, 36px) minmax(38px, 1fr) repeat(2, 36px) 48px; margin: 7px 0 0; }
+.analysis-board-controls .flip-analysis-board { width: 100%; }
+.analysis-move-error { margin: 8px 0; }
+.analysis-sidebar .analysis-move-list-section { max-width: none; margin: 0 0 14px; padding: 13px; border: 1px solid #303639; border-radius: 4px; background: #15191d; }
+.analysis-move-list-section .analysis-section-heading { margin-bottom: 9px; }
+.analysis-move-list-section .analysis-section-heading h2 { font-size: 17px; }
+.analysis-move-list { max-height: 52vh; overflow: auto; border: 1px solid #292e32; border-radius: 3px; background: #101316; scrollbar-color: #4a4b45 #171b1f; }
+.analysis-sidebar .engine-controls { margin: 0 0 10px; }
+.analysis-sidebar .engine-lines { padding-top: 12px; }
+.analysis-sidebar .move-annotation-panel { margin: 14px 0 0; padding: 13px; border: 1px solid #2c3235; border-radius: 4px; background: #15191d; }
+.analysis-sidebar .analysis-headers { max-width: none; margin-top: 14px; padding: 13px; border: 1px solid #2c3235; border-radius: 4px; background: #15191d; }
+
+@media (min-width: 900px) {
+  .analysis-layout { grid-template-columns: minmax(0, 1.12fr) minmax(340px, .88fr); gap: 24px; }
+  .analysis-board-column { position: sticky; top: 16px; }
+  .analysis-sidebar .analysis-move-list-section { padding: 15px; }
+  .analysis-move-list { max-height: 48vh; }
+}
+
+@media (max-width: 520px) {
+  .analysis-board-toolbar { align-items: flex-start; }
+  .analysis-toolbar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .analysis-toolbar-actions .analysis-toolbar-button,
+  .analysis-toolbar-actions .analysis-export { min-height: 38px; padding-right: 7px; padding-left: 7px; font-size: 10px; }
 }

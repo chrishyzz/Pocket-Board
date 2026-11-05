@@ -55,7 +55,7 @@ export default function AnalysisMoveList({ root, current, onSelect, onPromote, o
 
   return (
     <section className="analysis-move-list-section">
-      <div className="analysis-section-heading"><h2>Moves</h2><span>Main line and variations</span></div>
+      <div className="analysis-section-heading"><h2>PGN</h2><span>Move notation · click to jump</span></div>
       <div className="analysis-move-list">{renderBranches(root, 0) || <p className="muted-copy">No moves in this game.</p>}</div>
     </section>
   );

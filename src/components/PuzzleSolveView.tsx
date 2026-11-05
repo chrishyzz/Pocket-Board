@@ -11,6 +11,8 @@ import {
   setDailyNewLimit,
   type PuzzleReviewGrade,
 } from '../lib/puzzleReviews';
+import { getPuzzleRatingMaximum, puzzleMatchesCategories } from '../lib/puzzleCategories';
+import PuzzleCategoryFilters from './PuzzleCategoryFilters';
 import PuzzleSolver from './PuzzleSolver';
 
 interface PuzzleSolveViewProps {
@@ -23,8 +25,10 @@ function saveAttempt(attempt: Omit<PuzzleAttempt, 'id'>) {
 
 export default function PuzzleSolveView({ puzzles }: PuzzleSolveViewProps) {
   const [theme, setTheme] = useState('any');
+  const [openingTag, setOpeningTag] = useState('');
   const [minRating, setMinRating] = useState(0);
-  const [maxRating, setMaxRating] = useState(3000);
+  const ratingMaximum = useMemo(() => getPuzzleRatingMaximum(puzzles), [puzzles]);
+  const [maxRating, setMaxRating] = useState(ratingMaximum);
   const [puzzle, setPuzzle] = useState<PuzzleRecord | null>(null);
   const [notice, setNotice] = useState('');
   const [reviewCards, setReviewCards] = useState<PuzzleReviewCard[]>([]);
@@ -41,10 +45,9 @@ export default function PuzzleSolveView({ puzzles }: PuzzleSolveViewProps) {
   const startedAt = useRef(0);
   const reviewId = useRef<string | null>(null);
   const cardsById = useMemo(() => new Map(reviewCards.map((card) => [card.puzzleId, card])), [reviewCards]);
-  const themes = useMemo(() => [...new Set(puzzles.flatMap((item) => item.themes))].sort(), [puzzles]);
   const matches = useMemo(() => puzzles.filter((item) =>
-    (theme === 'any' || item.themes.includes(theme)) && item.rating >= minRating && item.rating <= maxRating,
-  ), [puzzles, theme, minRating, maxRating]);
+    puzzleMatchesCategories(item, { theme, openingTag, minRating, maxRating }),
+  ), [puzzles, theme, openingTag, minRating, maxRating]);
   const stats = useMemo(() => calculatePuzzleReviewStats(reviewCards), [reviewCards]);
   const dailyLimit = studySettings?.dailyNewLimit ?? 10;
   const dailyNewCount = studySettings?.newCount ?? 0;
@@ -216,19 +219,13 @@ export default function PuzzleSolveView({ puzzles }: PuzzleSolveViewProps) {
           <span className="catalog-count">{puzzles.length.toLocaleString()} positions</span>
         </div>
         <div className="filter-grid">
-          <label className="filter-field">
-            <span>Theme</span>
-            <select value={theme} onChange={(event) => setTheme(event.target.value)}>
-              <option value="any">Any theme</option>
-              {themes.map((value) => <option value={value} key={value}>{value.replace(/([A-Z])/g, ' $1')}</option>)}
-            </select>
-          </label>
+          <PuzzleCategoryFilters puzzles={puzzles} theme={theme} openingTag={openingTag} onThemeChange={setTheme} onOpeningTagChange={setOpeningTag} />
           <div className="rating-range">
             <span>Rating</span>
             <div>
-              <input aria-label="Minimum rating" type="number" min="0" max="3000" step="100" value={minRating} onChange={(event) => setMinRating(Number(event.target.value))} />
+              <input aria-label="Minimum rating" type="number" min="0" max={ratingMaximum} step="100" value={minRating} onChange={(event) => setMinRating(Number(event.target.value))} />
               <span>to</span>
-              <input aria-label="Maximum rating" type="number" min="0" max="3000" step="100" value={maxRating} onChange={(event) => setMaxRating(Number(event.target.value))} />
+              <input aria-label="Maximum rating" type="number" min="0" max={ratingMaximum} step="100" value={maxRating} onChange={(event) => setMaxRating(Number(event.target.value))} />
             </div>
           </div>
           <label className="filter-field daily-limit-field"><span>New puzzles per day</span><input type="number" min="0" max="100" value={dailyLimit} onChange={(event) => void handleLimitChange(Number(event.target.value))} /></label>

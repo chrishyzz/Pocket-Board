@@ -1,20 +1,37 @@
-import { db, type PuzzleRecord } from './db';
+import { db, type PuzzleCatalogMetadata } from './db';
+
+const puzzleCatalogVersion = 2;
+const importBatchSize = 1000;
 
 let seedTask: Promise<number> | undefined;
 
 export function ensurePuzzleCatalog() {
   if (!seedTask) {
     seedTask = (async () => {
-      const existing = await db.puzzles.count();
-      if (existing > 0) return existing;
+      const [metadata, existingCount] = await Promise.all([
+        db.puzzleCatalogMetadata.get('puzzles'),
+        db.puzzles.count(),
+      ]);
+      if (metadata?.version === puzzleCatalogVersion && metadata.puzzleCount === existingCount) return existingCount;
 
-      const response = await fetch('/data/puzzles.json');
+      const response = await fetch('/data/puzzles.csv');
       if (!response.ok) throw new Error('Puzzle data could not be loaded from this installation.');
-      const data: unknown = await response.json();
-      if (!Array.isArray(data)) throw new Error('Puzzle data has an unexpected format.');
-      const puzzles = data.filter(isPuzzleRecord);
+      const { parsePuzzleCatalogCsv } = await import('./lib/puzzleCatalogCsv');
+      const puzzles = parsePuzzleCatalogCsv(await response.text());
       if (!puzzles.length) throw new Error('No valid puzzles were found in the local dataset.');
-      await db.puzzles.bulkPut(puzzles);
+
+      const catalogMetadata: PuzzleCatalogMetadata = {
+        id: 'puzzles',
+        version: puzzleCatalogVersion,
+        puzzleCount: puzzles.length,
+      };
+      await db.transaction('rw', db.puzzles, db.puzzleCatalogMetadata, async () => {
+        await db.puzzles.clear();
+        for (let offset = 0; offset < puzzles.length; offset += importBatchSize) {
+          await db.puzzles.bulkPut(puzzles.slice(offset, offset + importBatchSize));
+        }
+        await db.puzzleCatalogMetadata.put(catalogMetadata);
+      });
       return puzzles.length;
     })().catch((error: unknown) => {
       seedTask = undefined;
@@ -22,17 +39,4 @@ export function ensurePuzzleCatalog() {
     });
   }
   return seedTask;
-}
-
-function isPuzzleRecord(value: unknown): value is PuzzleRecord {
-  if (!value || typeof value !== 'object') return false;
-  const puzzle = value as Partial<PuzzleRecord>;
-  return typeof puzzle.id === 'string'
-    && typeof puzzle.fen === 'string'
-    && Array.isArray(puzzle.moves)
-    && puzzle.moves.length > 1
-    && puzzle.moves.every((move) => typeof move === 'string')
-    && typeof puzzle.rating === 'number'
-    && Array.isArray(puzzle.themes)
-    && puzzle.themes.every((theme) => typeof theme === 'string');
 }

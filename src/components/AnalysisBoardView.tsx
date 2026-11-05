@@ -308,11 +308,12 @@ export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, 
   return (
     <main className="screen analysis-board-screen">
       <div className="analysis-board-toolbar">
-        <button className="analysis-toolbar-button" onClick={() => setFlipped((value) => !value)}>Flip board</button>
-        <button className="analysis-toolbar-button" onClick={onOpenGames}>Games</button>
-        <button className="secondary-button analysis-export" onClick={() => onSetupPosition?.(activeNode.fen)}>Set up position</button>
-        <button className="analysis-toolbar-button reset-analysis" onClick={resetToStart}>Reset to start position</button>
-        <button className="secondary-button analysis-export" onClick={exportPgn}>Export PGN <span>↓</span></button>
+        <button className="back-link" onClick={onOpenGames}>‹ Games</button>
+        <div className="analysis-toolbar-actions">
+          <button className="analysis-toolbar-button" onClick={() => onSetupPosition?.(activeNode.fen)}>Set up position</button>
+          <button className="analysis-toolbar-button reset-analysis" onClick={resetToStart}>Reset</button>
+          <button className="secondary-button analysis-export" onClick={exportPgn}>Export PGN <span>↓</span></button>
+        </div>
       </div>
       <header className="analysis-game-heading">
         <p className="eyebrow">ANALYSIS</p>
@@ -320,48 +321,55 @@ export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, 
         <p>{game.white} <span>vs</span> {game.black} <b>{game.result}</b></p>
       </header>
       <div className="analysis-save-status" role="status">{saveState === 'saving' ? 'Saving changes…' : saveState === 'error' ? 'Could not save changes' : 'Saved locally'}</div>
-      <section className="engine-controls">
-        <div className="engine-toggle-copy"><strong>Engine</strong><small>{engineEnabled ? 'On' : 'Off'} · Stockfish on this device</small></div>
-        <button className={`switch${engineEnabled ? ' on' : ''}`} role="switch" aria-checked={engineEnabled} aria-label="Toggle Stockfish analysis" onClick={() => setEngineEnabled((enabled) => !enabled)}><span /></button>
-        <label className="engine-setting"><span>Depth</span><select value={engineDepth} onChange={(event) => setEngineDepth(Number(event.target.value))} disabled={!engineEnabled}>{[8, 10, 12, 15, 18, 20].map((depth) => <option value={depth} key={depth}>{depth}</option>)}</select></label>
-        <label className="engine-setting"><span>Lines</span><select value={engineLinesCount} onChange={(event) => setEngineLinesCount(Number(event.target.value))} disabled={!engineEnabled}>{[1, 2, 3].map((count) => <option value={count} key={count}>{count}</option>)}</select></label>
-      </section>
-      {engineError && <p className="error-message engine-error" role="alert">{engineError}</p>}
-      <div className={`analysis-engine-board${engineEnabled ? ' engine-active' : ''}`}>
-        {engineEnabled && <aside className="eval-bar" aria-label={`Evaluation ${formatEngineScore(bestResult)}`}><div className="eval-track"><span style={{ height: `${100 - whiteScorePercent(bestResult)}%` }} /></div><strong>{formatEngineScore(bestResult)}</strong></aside>}
-        <ChessBoard
-          fen={activeNode.fen}
-          turnColor={position.turn}
-          orientation={flipped ? 'black' : 'white'}
-          lastMove={lastMove}
-          destinations={destinations}
-          bestMove={engineEnabled ? bestMoveArrow : undefined}
-          positionKey={boardRevision}
-          autoCastle
-          movable
-          onMove={handleBoardMove}
-        />
+      <div className="analysis-layout">
+        <section className="analysis-board-column" aria-label="Analysis board">
+          <div className={`analysis-engine-board${engineEnabled ? ' engine-active' : ''}`}>
+            {engineEnabled && <aside className="eval-bar" aria-label={`Evaluation ${formatEngineScore(bestResult)}`}><div className="eval-track"><span style={{ height: `${100 - whiteScorePercent(bestResult)}%` }} /></div><strong>{formatEngineScore(bestResult)}</strong></aside>}
+            <ChessBoard
+              fen={activeNode.fen}
+              turnColor={position.turn}
+              orientation={flipped ? 'black' : 'white'}
+              lastMove={lastMove}
+              destinations={destinations}
+              bestMove={engineEnabled ? bestMoveArrow : undefined}
+              positionKey={boardRevision}
+              autoCastle
+              movable
+              onMove={handleBoardMove}
+            />
+          </div>
+          {promotionRequest && <div className="promotion-backdrop"><section className="promotion-picker" role="dialog" aria-modal="true" aria-label="Choose promotion piece"><h2>Promote pawn</h2><div>{(['queen', 'rook', 'bishop', 'knight'] as const).map((role) => <button key={role} onClick={() => choosePromotion(role)}>{role}</button>)}</div><button className="quiet-button" onClick={() => { setPromotionRequest(null); setBoardRevision((revision) => revision + 1); }}>Cancel</button></section></div>}
+          {moveError && <p className="error-message analysis-move-error" role="alert">{moveError}</p>}
+          <div className="analysis-board-controls">
+            <button aria-label="First move" title="First move" onClick={() => setCurrent(activeTree.root)}>⇤</button>
+            <button aria-label="Previous move" title="Previous move" onClick={goPrevious} disabled={activeNode === activeTree.root}>‹</button>
+            <span>{activeNode.move?.san || 'Start'} <small>· {activeNode.fen.split(' ')[5]}</small></span>
+            <button aria-label="Next move" title="Next move" onClick={goNext} disabled={!activeNode.children.length}>›</button>
+            <button aria-label="Last move" title="Last move" onClick={goLast}>⇥</button>
+            <button className="flip-analysis-board" onClick={() => setFlipped((value) => !value)}>Flip</button>
+          </div>
+        </section>
+        <aside className="analysis-sidebar" aria-label="Game notation and engine analysis">
+          <AnalysisMoveList root={activeTree.root} current={activeNode} onSelect={setCurrent} onPromote={handlePromote} onDelete={handleDelete} />
+          <section className="engine-controls">
+            <div className="engine-toggle-copy"><strong>Engine</strong><small>{engineEnabled ? 'On' : 'Off'} · Stockfish on this device</small></div>
+            <button className={`switch${engineEnabled ? ' on' : ''}`} role="switch" aria-checked={engineEnabled} aria-label="Toggle Stockfish analysis" onClick={() => setEngineEnabled((enabled) => !enabled)}><span /></button>
+            <label className="engine-setting"><span>Depth</span><select value={engineDepth} onChange={(event) => setEngineDepth(Number(event.target.value))} disabled={!engineEnabled}>{[8, 10, 12, 15, 18, 20].map((depth) => <option value={depth} key={depth}>{depth}</option>)}</select></label>
+            <label className="engine-setting"><span>Lines</span><select value={engineLinesCount} onChange={(event) => setEngineLinesCount(Number(event.target.value))} disabled={!engineEnabled}>{[1, 2, 3].map((count) => <option value={count} key={count}>{count}</option>)}</select></label>
+          </section>
+          {engineError && <p className="error-message engine-error" role="alert">{engineError}</p>}
+          {engineEnabled && <section className="engine-lines">
+            <div className="analysis-section-heading"><h2>Engine lines</h2><span>{bestResult ? `Depth ${bestResult.depth}` : 'Thinking…'}</span></div>
+            {engineResults.map((result) => <button className="engine-line" key={result.line} onClick={() => addEngineLine(result.pv)}><strong>{formatEngineScore(result)}</strong><span>{principalVariationSan(position, result.pv)}</span><small>{result.depth}</small></button>)}
+            {engineResults.length === 0 && <p className="muted-copy">Stockfish is evaluating this position.</p>}
+          </section>}
+          <MoveAnnotationPanel node={activeNode} onComment={handleComment} onSymbol={handleSymbol} />
+          <section className="analysis-headers">
+            <div className="analysis-section-heading"><h2>Game headers</h2><span>{Object.keys(activeTree.headers).length}</span></div>
+            <dl>{Object.entries(activeTree.headers).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+          </section>
+        </aside>
       </div>
-      {promotionRequest && <div className="promotion-backdrop"><section className="promotion-picker" role="dialog" aria-modal="true" aria-label="Choose promotion piece"><h2>Promote pawn</h2><div>{(['queen', 'rook', 'bishop', 'knight'] as const).map((role) => <button key={role} onClick={() => choosePromotion(role)}>{role}</button>)}</div><button className="quiet-button" onClick={() => { setPromotionRequest(null); setBoardRevision((revision) => revision + 1); }}>Cancel</button></section></div>}
-      {engineEnabled && <section className="engine-lines">
-        <div className="analysis-section-heading"><h2>Engine lines</h2><span>{bestResult ? `Depth ${bestResult.depth}` : 'Thinking…'}</span></div>
-        {engineResults.map((result) => <button className="engine-line" key={result.line} onClick={() => addEngineLine(result.pv)}><strong>{formatEngineScore(result)}</strong><span>{principalVariationSan(position, result.pv)}</span><small>{result.depth}</small></button>)}
-        {engineResults.length === 0 && <p className="muted-copy">Stockfish is evaluating this position.</p>}
-      </section>}
-      {moveError && <p className="error-message analysis-move-error" role="alert">{moveError}</p>}
-      <div className="analysis-board-controls">
-        <button aria-label="First move" title="First move" onClick={() => setCurrent(activeTree.root)}>⇤</button>
-        <button aria-label="Previous move" title="Previous move" onClick={goPrevious} disabled={activeNode === activeTree.root}>‹</button>
-        <span>{activeNode.move?.san || 'Start'} <small>· {activeNode.fen.split(' ')[5]}</small></span>
-        <button aria-label="Next move" title="Next move" onClick={goNext} disabled={!activeNode.children.length}>›</button>
-        <button aria-label="Last move" title="Last move" onClick={goLast}>⇥</button>
-      </div>
-      <MoveAnnotationPanel node={activeNode} onComment={handleComment} onSymbol={handleSymbol} />
-      <AnalysisMoveList root={activeTree.root} current={activeNode} onSelect={setCurrent} onPromote={handlePromote} onDelete={handleDelete} />
-      <section className="analysis-headers">
-        <div className="analysis-section-heading"><h2>Game headers</h2><span>{Object.keys(activeTree.headers).length}</span></div>
-        <dl>{Object.entries(activeTree.headers).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-      </section>
     </main>
   );
 }

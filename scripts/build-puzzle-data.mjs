@@ -1,30 +1,28 @@
 import { createReadStream } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const [inputPath, requestedTarget = '20000', requestedOutputPath] = process.argv.slice(2);
+const [inputPath, requestedOutputPath] = process.argv.slice(2);
 if (!inputPath) {
-  console.error('Usage: node scripts/build-puzzle-data.mjs /path/to/lichess_db_puzzle.csv [target-count] [output-json]');
+  console.error('Usage: node scripts/build-puzzle-data.mjs /path/to/puzzles.csv [output-csv]');
   process.exit(1);
 }
 
-const target = Number.parseInt(requestedTarget, 10);
-if (!Number.isInteger(target) || target < 1) throw new Error('Target count must be a positive integer.');
-
-const outputPath = resolve(requestedOutputPath || 'public/data/puzzles.json');
-const popularityThreshold = 70;
-const themes = [
-  'advantage', 'crushing', 'defensiveMove', 'discoveredAttack', 'endgame', 'equality',
-  'fork', 'hangingPiece', 'mateIn1', 'mateIn2', 'mateIn3', 'pin', 'promotion',
-  'queenEndgame', 'sacrifice', 'skewer', 'trappedPiece', 'xRayAttack',
+const outputPath = resolve(requestedOutputPath || 'public/data/puzzles.csv');
+const requiredColumns = [
+  'PuzzleId',
+  'FEN',
+  'Moves',
+  'Rating',
+  'RatingDeviation',
+  'Popularity',
+  'NbPlays',
+  'Themes',
+  'GameUrl',
+  'OpeningTags',
+  'DailyDate',
 ];
-const ratingBands = [0, 1000, 1400, 1800, 2200, Number.POSITIVE_INFINITY];
-const cells = themes.flatMap((theme) => ratingBands.slice(0, -1).map((_, index) => `${theme}:${index}`));
-const perCell = Math.ceil(target / cells.length);
-const buckets = new Map(cells.map((cell) => [cell, []]));
-const fallback = [];
-let eligibleCount = 0;
 
 function parseCsvRow(line) {
   const fields = [];
@@ -44,92 +42,41 @@ function parseCsvRow(line) {
       field += character;
     }
   }
+  if (quoted) throw new Error('Input CSV contains an unterminated quoted field.');
   fields.push(field);
   return fields;
 }
 
-function stableHash(value) {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
-function reservoirPush(list, value, capacity, seen) {
-  if (list.length < capacity) list.push(value);
-  else {
-    const slot = stableHash(`${value.id}:${seen}`) % seen;
-    if (slot < capacity) list[slot] = value;
-  }
-}
-
-function ratingBand(rating) {
-  for (let index = 0; index < ratingBands.length - 1; index += 1) {
-    if (rating >= ratingBands[index] && rating < ratingBands[index + 1]) return index;
-  }
-  return ratingBands.length - 2;
-}
-
 const lines = createInterface({ input: createReadStream(resolve(inputPath)), crlfDelay: Infinity });
-let columns;
+let header;
+let puzzleCount = 0;
+const ids = new Set();
 for await (const line of lines) {
-  if (!columns) {
-    columns = parseCsvRow(line.replace(/^\uFEFF/, ''));
+  if (!header) {
+    header = parseCsvRow(line.replace(/^\uFEFF/, ''));
+    const missing = requiredColumns.filter((column) => !header.includes(column));
+    if (missing.length) throw new Error(`Input CSV is missing required columns: ${missing.join(', ')}.`);
     continue;
   }
   if (!line) continue;
   const values = parseCsvRow(line);
-  const row = Object.fromEntries(columns.map((column, index) => [column, values[index] ?? '']));
-  const rating = Number(row.Rating);
-  const popularity = Number(row.Popularity);
-  const puzzleThemes = (row.Themes || '').split(/\s+/).filter(Boolean);
-  if (!row.PuzzleId || !row.FEN || !row.Moves || !Number.isFinite(rating) || popularity < popularityThreshold) continue;
-
-  const puzzle = {
-    id: row.PuzzleId,
-    fen: row.FEN,
-    moves: row.Moves.trim().split(/\s+/),
-    rating,
-    themes: puzzleThemes,
-    openingTags: (row.OpeningTags || '').split(/\s+/).filter(Boolean),
-  };
-  eligibleCount += 1;
-  reservoirPush(fallback, puzzle, target, eligibleCount);
-
-  const primaryTheme = themes.find((theme) => puzzleThemes.includes(theme));
-  if (primaryTheme) {
-    const cell = `${primaryTheme}:${ratingBand(rating)}`;
-    const bucket = buckets.get(cell);
-    const seen = (bucket.seen || 0) + 1;
-    bucket.seen = seen;
-    reservoirPush(bucket, puzzle, perCell, seen);
+  const row = Object.fromEntries(header.map((column, index) => [column, values[index] ?? '']));
+  if (!row.PuzzleId || !row.FEN || row.Moves.trim().split(/\s+/).length < 2) {
+    throw new Error(`Input CSV contains invalid puzzle data near row ${puzzleCount + 2}.`);
   }
-}
-
-if (!columns?.includes('PuzzleId') || !columns.includes('FEN') || !columns.includes('Moves')) {
-  throw new Error('CSV header is missing required Lichess puzzle columns.');
-}
-
-const selected = [];
-const selectedIds = new Set();
-for (const bucket of buckets.values()) {
-  for (const puzzle of bucket) {
-    if (!selectedIds.has(puzzle.id) && selected.length < target) {
-      selected.push(puzzle);
-      selectedIds.add(puzzle.id);
-    }
+  if (ids.has(row.PuzzleId)) throw new Error(`Input CSV contains duplicate puzzle ID "${row.PuzzleId}".`);
+  ids.add(row.PuzzleId);
+  for (const column of ['Rating', 'RatingDeviation', 'Popularity', 'NbPlays']) {
+    if (!Number.isFinite(Number(row[column]))) throw new Error(`Puzzle "${row.PuzzleId}" has an invalid ${column}.`);
   }
-}
-for (const puzzle of fallback) {
-  if (!selectedIds.has(puzzle.id) && selected.length < target) {
-    selected.push(puzzle);
-    selectedIds.add(puzzle.id);
+  if (row.DailyDate && !Number.isFinite(Number(row.DailyDate))) {
+    throw new Error(`Puzzle "${row.PuzzleId}" has an invalid DailyDate.`);
   }
+  puzzleCount += 1;
 }
 
+if (!header || puzzleCount === 0) throw new Error('Input CSV contains no puzzle records.');
 await mkdir(dirname(outputPath), { recursive: true });
-await writeFile(outputPath, `${JSON.stringify(selected)}\n`);
-console.log(`Read ${basename(inputPath)}: ${eligibleCount} puzzles passed popularity >= ${popularityThreshold}.`);
-console.log(`Wrote ${selected.length} balanced puzzles to ${outputPath}.`);
+await copyFile(resolve(inputPath), outputPath);
+console.log(`Validated ${puzzleCount.toLocaleString()} puzzles from ${basename(inputPath)}.`);
+console.log(`Copied all source columns and categories to ${outputPath}.`);
