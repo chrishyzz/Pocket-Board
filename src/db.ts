@@ -99,6 +99,7 @@ export interface WoodpeckerSet {
   currentIndex: number;
   cycle: number;
   cycleStartedAt?: number;
+  cycleElapsedMs?: number;
   cycleMistakes: Record<string, number>;
   cycles: WoodpeckerCycle[];
   createdAt: number;

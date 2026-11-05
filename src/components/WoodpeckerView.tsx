@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { db, type PuzzleAttempt, type PuzzleRecord, type WoodpeckerSet } from '../db';
 import NewSetForm, { type NewSetRequest } from './NewSetForm';
 import PuzzleSolver from './PuzzleSolver';
@@ -41,6 +41,42 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
   const [notice, setNotice] = useState('');
   const [solverKey, setSolverKey] = useState(0);
   const [clockNow, setClockNow] = useState(Date.now());
+  const activeSetRef = useRef<WoodpeckerSet | null>(null);
+
+  function updateActiveSet(next: WoodpeckerSet | null) {
+    activeSetRef.current = next;
+    setActiveSet(next);
+  }
+
+  async function pauseCycleTimer() {
+    const current = activeSetRef.current;
+    if (!current?.id || !current.cycleStartedAt) return;
+    const updated: WoodpeckerSet = {
+      ...current,
+      cycleElapsedMs: (current.cycleElapsedMs || 0) + Math.max(0, Date.now() - current.cycleStartedAt),
+      cycleStartedAt: undefined,
+    };
+    updateActiveSet(updated);
+    try {
+      await db.woodpeckerSets.put(updated);
+    } catch (reason) {
+      setNotice(reason instanceof Error ? `Could not save the paused cycle time: ${reason.message}` : 'Could not save the paused cycle time.');
+    }
+    setClockNow(Date.now());
+  }
+
+  async function resumeCycleTimer() {
+    const current = activeSetRef.current;
+    if (!current?.id || current.cycleStartedAt || document.visibilityState === 'hidden') return;
+    const updated = { ...current, cycleStartedAt: Date.now() };
+    updateActiveSet(updated);
+    try {
+      await db.woodpeckerSets.put(updated);
+    } catch (reason) {
+      setNotice(reason instanceof Error ? `Could not save the resumed cycle timer: ${reason.message}` : 'Could not save the resumed cycle timer.');
+    }
+    setClockNow(Date.now());
+  }
 
   async function refreshSets() {
     setSets(await db.woodpeckerSets.orderBy('createdAt').reverse().toArray());
@@ -53,22 +89,28 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
   useEffect(() => {
     if (page !== 'run') return;
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') void pauseCycleTimer();
+      else void resumeCycleTimer();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      void pauseCycleTimer();
+    };
   }, [page]);
 
   async function openSet(source: WoodpeckerSet) {
-    let set = source;
-    if (!set.cycleStartedAt) {
-      set = { ...set, cycleStartedAt: Date.now() };
-      await db.woodpeckerSets.put(set);
-    }
+    const set = { ...source, cycleStartedAt: Date.now(), cycleElapsedMs: source.cycleElapsedMs || 0 };
     const puzzleId = set.puzzleIds[set.currentIndex];
     const puzzle = puzzles.find((item) => item.id === puzzleId);
     if (!puzzle) {
       setNotice('A puzzle in this set is missing from the local catalog.');
       return;
     }
-    setActiveSet(set);
+    await db.woodpeckerSets.put(set);
+    updateActiveSet(set);
     setActivePuzzle(puzzle);
     setSolverKey((value) => value + 1);
     setPuzzleComplete(false);
@@ -84,6 +126,7 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
       puzzleIds: picked.map((puzzle) => puzzle.id),
       currentIndex: 0,
       cycle: 1,
+      cycleElapsedMs: 0,
       cycleMistakes: {},
       cycles: [],
       createdAt: Date.now(),
@@ -109,7 +152,7 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
     };
     const updated = { ...activeSet, cycleMistakes: nextMistakes };
     await db.woodpeckerSets.put(updated);
-    setActiveSet(updated);
+    updateActiveSet(updated);
   }
 
   async function recordSolved(result: { timeMs: number; mistakes: number }) {
@@ -129,12 +172,13 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
     const nextIndex = activeSet.currentIndex + 1;
     let updated: WoodpeckerSet;
     if (nextIndex >= activeSet.puzzleIds.length) {
-      const durationMs = Date.now() - (activeSet.cycleStartedAt || Date.now());
+      const durationMs = (activeSet.cycleElapsedMs || 0) + Math.max(0, Date.now() - (activeSet.cycleStartedAt || Date.now()));
       updated = {
         ...activeSet,
         currentIndex: 0,
         cycle: activeSet.cycle + 1,
         cycleStartedAt: undefined,
+        cycleElapsedMs: 0,
         cycleMistakes: {},
         cycles: [...activeSet.cycles, {
           number: activeSet.cycle,
@@ -149,7 +193,7 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
       setNotice('Puzzle solved. Continue to the next position in your set.');
     }
     await db.woodpeckerSets.put(updated);
-    setActiveSet(updated);
+    updateActiveSet(updated);
     setPuzzleComplete(true);
     await refreshSets();
   }
@@ -158,9 +202,9 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
     if (!activeSet) return;
     let next = activeSet;
     if (!next.cycleStartedAt) {
-      next = { ...next, cycleStartedAt: Date.now() };
+      next = { ...next, cycleStartedAt: Date.now(), cycleElapsedMs: next.cycleElapsedMs || 0 };
       await db.woodpeckerSets.put(next);
-      setActiveSet(next);
+      updateActiveSet(next);
     }
     const puzzleId = next.puzzleIds[next.currentIndex];
     const puzzle = puzzles.find((item) => item.id === puzzleId);
@@ -174,8 +218,9 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
     setNotice('');
   }
 
-  function returnToSets() {
-    setActiveSet(null);
+  async function returnToSets() {
+    await pauseCycleTimer();
+    updateActiveSet(null);
     setActivePuzzle(null);
     setPuzzleComplete(false);
     void refreshSets();
@@ -191,9 +236,9 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
     return (
       <div className="woodpecker-run">
         <div className="woodpecker-run-heading">
-          <button className="back-link" onClick={returnToSets}>‹ Sets</button>
+          <button className="back-link" onClick={() => void returnToSets()}>‹ Sets</button>
           <h2>{activeSet.name}</h2>
-          <div className="woodpecker-run-stats"><span>Cycle <strong>{activeSet.cycles.length + 1}</strong></span><span>Elapsed <strong>{formatElapsedTime(Math.max(0, clockNow - (activeSet.cycleStartedAt || clockNow)))}</strong></span><span>Best <strong>{bestCycleTime(activeSet)}</strong></span></div>
+          <div className="woodpecker-run-stats"><span>Cycle <strong>{activeSet.cycle}</strong></span><span>Elapsed <strong>{formatElapsedTime((activeSet.cycleElapsedMs || 0) + (activeSet.cycleStartedAt ? Math.max(0, clockNow - activeSet.cycleStartedAt) : 0))}</strong></span><span>Best <strong>{bestCycleTime(activeSet)}</strong></span></div>
         </div>
         {notice && <p className="puzzle-notice" role="status">{notice}</p>}
         <PuzzleSolver
