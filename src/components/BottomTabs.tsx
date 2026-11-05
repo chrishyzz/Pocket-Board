@@ -1,4 +1,4 @@
-export type AppTab = 'puzzles' | 'analysis';
+export type AppTab = 'puzzles' | 'study' | 'analysis';
 
 interface BottomTabsProps {
   active: AppTab;
@@ -7,7 +7,8 @@ interface BottomTabsProps {
 
 const tabs: { id: AppTab; label: string; mark: string }[] = [
   { id: 'puzzles', label: 'Puzzles', mark: '01' },
-  { id: 'analysis', label: 'Analysis', mark: '02' },
+  { id: 'study', label: 'Study', mark: '02' },
+  { id: 'analysis', label: 'Analysis', mark: '03' },
 ];
 
 export default function BottomTabs({ active, onChange }: BottomTabsProps) {

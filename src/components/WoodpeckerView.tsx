@@ -7,7 +7,7 @@ interface WoodpeckerViewProps {
   puzzles: PuzzleRecord[];
 }
 
-type WoodpeckerPage = 'home' | 'new' | 'list' | 'run';
+type WoodpeckerPage = 'home' | 'new' | 'run';
 
 function bestCycleTime(set: WoodpeckerSet) {
   const best = set.cycles.reduce<number | undefined>((current, cycle) =>
@@ -15,6 +15,11 @@ function bestCycleTime(set: WoodpeckerSet) {
   undefined);
   if (best === undefined) return '—';
   const seconds = Math.round(best / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function formatElapsedTime(milliseconds: number) {
+  const seconds = Math.floor(milliseconds / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
@@ -35,6 +40,7 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
   const [puzzleComplete, setPuzzleComplete] = useState(false);
   const [notice, setNotice] = useState('');
   const [solverKey, setSolverKey] = useState(0);
+  const [clockNow, setClockNow] = useState(Date.now());
 
   async function refreshSets() {
     setSets(await db.woodpeckerSets.orderBy('createdAt').reverse().toArray());
@@ -43,6 +49,12 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
   useEffect(() => {
     void refreshSets();
   }, []);
+
+  useEffect(() => {
+    if (page !== 'run') return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [page]);
 
   async function openSet(source: WoodpeckerSet) {
     let set = source;
@@ -167,7 +179,7 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
     setActivePuzzle(null);
     setPuzzleComplete(false);
     void refreshSets();
-    setPage('list');
+    setPage('home');
   }
 
   if (page === 'new') {
@@ -181,7 +193,7 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
         <div className="woodpecker-run-heading">
           <button className="back-link" onClick={returnToSets}>‹ Sets</button>
           <h2>{activeSet.name}</h2>
-          <div className="woodpecker-run-stats"><span>Cycle <strong>{activeSet.cycles.length + 1}</strong></span><span>Best <strong>{bestCycleTime(activeSet)}</strong></span></div>
+          <div className="woodpecker-run-stats"><span>Cycle <strong>{activeSet.cycles.length + 1}</strong></span><span>Elapsed <strong>{formatElapsedTime(Math.max(0, clockNow - (activeSet.cycleStartedAt || clockNow)))}</strong></span><span>Best <strong>{bestCycleTime(activeSet)}</strong></span></div>
         </div>
         {notice && <p className="puzzle-notice" role="status">{notice}</p>}
         <PuzzleSolver
@@ -197,10 +209,13 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
     );
   }
 
-  if (page === 'list') {
-    return (
-      <section className="woodpecker-list-view">
-        <div className="puzzle-filter-heading"><div><p className="eyebrow">WOODPECKER</p><h2>Your sets</h2></div><button className="back-link" onClick={() => setPage('home')}>‹ Back</button></div>
+  return (
+    <section className="woodpecker-home">
+      <div className="puzzle-filter-heading"><div><h2>Woodpecker</h2></div></div>
+      {notice && <p className="puzzle-notice" role="status">{notice}</p>}
+      <button className="primary-button woodpecker-choice" onClick={() => setPage('new')}><span><strong>New Set</strong><small>Choose the positions you want to repeat.</small></span><b>+</b></button>
+      <div className="woodpecker-existing-sets">
+        <div className="puzzle-filter-heading"><div><h2>Your sets</h2></div></div>
         {sets.length ? (
           <ul className="woodpecker-set-list">
             {sets.map((set) => (
@@ -213,18 +228,8 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
               </li>
             ))}
           </ul>
-        ) : <div className="puzzle-start-state"><h2>No sets yet</h2><p>Create a set of positions to repeat in order.</p></div>}
-        <button className="secondary-button set-list-create" onClick={() => setPage('new')}>New set</button>
-      </section>
-    );
-  }
-
-  return (
-    <section className="woodpecker-home">
-      <div className="puzzle-filter-heading"><div><h2>Woodpecker</h2></div></div>
-      {notice && <p className="puzzle-notice" role="status">{notice}</p>}
-      <button className="primary-button woodpecker-choice" onClick={() => setPage('new')}><span><strong>New Set</strong><small>Choose the positions you want to repeat.</small></span><b>+</b></button>
-      <button className="secondary-button woodpecker-choice" onClick={() => { void refreshSets(); setPage('list'); }}><span><strong>Solve Existing Set</strong><small>Continue where you left off.</small></span><b>›</b></button>
+        ) : <div className="puzzle-start-state"><p>No sets yet. Create a set to start a repeating practice cycle.</p></div>}
+      </div>
     </section>
   );
 }

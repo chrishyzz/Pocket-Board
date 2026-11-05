@@ -1,5 +1,6 @@
 import { DefaultScheduler, Rating, type DefaultSchedulerCard, type DefaultSchedulerRevlog } from 'ts-fsrs';
 import { db, type PuzzleReviewCard, type PuzzleReviewHistoryEntry, type PuzzleStudySettings } from '../db';
+import { DEFAULT_PUZZLE_RATING_MAXIMUM } from './puzzleCategories';
 
 export type PuzzleReviewGrade = typeof Rating.Again | typeof Rating.Hard | typeof Rating.Good | typeof Rating.Easy;
 
@@ -87,7 +88,13 @@ function todayKey(date = new Date()) {
 }
 
 function defaultSettings(): PuzzleStudySettings {
-  return { id: settingsId, dailyNewLimit: 10, newCountDate: todayKey(), newCount: 0 };
+  return {
+    id: settingsId,
+    dailyNewLimit: 10,
+    newCountDate: todayKey(),
+    newCount: 0,
+    puzzleRatingMaximum: DEFAULT_PUZZLE_RATING_MAXIMUM,
+  };
 }
 
 export async function getPuzzleStudySettings() {
@@ -99,12 +106,30 @@ export async function getPuzzleStudySettings() {
       await db.studySettings.put(settings);
       return settings;
     }
-    if (stored.newCountDate !== today) {
-      const settings = { ...stored, newCountDate: today, newCount: 0 };
+    const puzzleRatingMaximum = Number.isFinite(stored.puzzleRatingMaximum) && stored.puzzleRatingMaximum! >= 0
+      ? stored.puzzleRatingMaximum
+      : DEFAULT_PUZZLE_RATING_MAXIMUM;
+    if (stored.newCountDate !== today || stored.puzzleRatingMaximum !== puzzleRatingMaximum) {
+      const settings = {
+        ...stored,
+        newCountDate: today,
+        newCount: stored.newCountDate !== today ? 0 : stored.newCount,
+        puzzleRatingMaximum,
+      };
       await db.studySettings.put(settings);
       return settings;
     }
     return stored;
+  });
+}
+
+export async function setPuzzleRatingMaximum(maximum: number) {
+  const puzzleRatingMaximum = Number.isFinite(maximum) ? Math.max(0, Math.floor(maximum)) : DEFAULT_PUZZLE_RATING_MAXIMUM;
+  return db.transaction('rw', db.studySettings, async () => {
+    const current = (await db.studySettings.get(settingsId)) || defaultSettings();
+    const settings = { ...current, puzzleRatingMaximum };
+    await db.studySettings.put(settings);
+    return settings;
   });
 }
 

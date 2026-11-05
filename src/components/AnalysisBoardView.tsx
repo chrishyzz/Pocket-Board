@@ -3,7 +3,7 @@ import { makeSan } from 'chessops/san';
 import { INITIAL_FEN } from 'chessops/fen';
 import type { Key } from 'chessground/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { db, type StoredGame } from '../db';
+import { db, type StoredGame, type StudyChapter, type StudyRecord } from '../db';
 import {
   setMultiPv,
   startAnalysis,
@@ -34,6 +34,27 @@ interface AnalysisBoardViewProps {
   onOpenGames?: () => void;
   onSetupPosition?: (fen: string) => void;
   onGameChange?: (game: StoredGame) => void;
+  onPersist?: (game: StoredGame) => Promise<void>;
+  navigationLabel?: string;
+  headingLabel?: string;
+  studyWorkspace?: StudyWorkspace;
+  gameSessionKey?: string;
+  initialEngineEnabled?: boolean;
+}
+
+interface StudyWorkspace {
+  id: number;
+  title: string;
+  chapterId: string;
+  chapterTitle: string;
+  chapters: { id: string; title: string; white: string; black: string; result: string; date: string; pgn: string }[];
+  onStudyTitleChange: (title: string) => Promise<void>;
+  onChapterTitleChange: (title: string) => Promise<void>;
+  onSelectChapter: (chapterId: string) => void;
+  onDeleteStudy: () => void;
+  onExportStudy: () => void;
+  onAddNewChapter: () => Promise<void>;
+  onAddChapters: (pgn: string) => Promise<void>;
 }
 
 function findParent(parent: MoveTreeNode, target: MoveTreeNode): MoveTreeNode | undefined {
@@ -85,26 +106,67 @@ function principalVariationSan(position: ReturnType<typeof positionForNode>, pv:
   }).join(' ');
 }
 
-export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, onSetupPosition, onGameChange }: AnalysisBoardViewProps) {
+function downloadPgn(pgn: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([pgn], { type: 'application/x-chess-pgn' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function AnalysisBoardView({
+  game,
+  onBack,
+  onOpenGames = onBack,
+  onSetupPosition,
+  onGameChange,
+  onPersist,
+  navigationLabel = 'Games',
+  headingLabel = 'ANALYSIS',
+  studyWorkspace,
+  gameSessionKey,
+  initialEngineEnabled = true,
+}: AnalysisBoardViewProps) {
   const parsed = useMemo(() => treeFor(game.pgn), [game.pgn]);
   const [tree, setTree] = useState<MoveTree | null>(parsed.tree);
   const [current, setCurrent] = useState<MoveTreeNode | null>(parsed.tree?.root || null);
   const [flipped, setFlipped] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [moveError, setMoveError] = useState('');
-  const [engineEnabled, setEngineEnabled] = useState(true);
+  const [engineEnabled, setEngineEnabled] = useState(initialEngineEnabled);
   const [engineDepth, setEngineDepth] = useState(10);
-  const [engineLinesCount, setEngineLinesCount] = useState(1);
+  const [engineLinesCount, setEngineLinesCount] = useState(3);
   const [engineResults, setEngineResults] = useState<EngineResult[]>([]);
   const [engineError, setEngineError] = useState('');
   const [promotionRequest, setPromotionRequest] = useState<{ from: string; to: string } | null>(null);
   const [boardRevision, setBoardRevision] = useState(0);
+  const [studyPickerOpen, setStudyPickerOpen] = useState(false);
+  const [availableStudies, setAvailableStudies] = useState<StudyRecord[]>([]);
+  const [selectedStudyId, setSelectedStudyId] = useState('');
+  const [newStudyTitle, setNewStudyTitle] = useState('');
+  const [studyActionError, setStudyActionError] = useState('');
+  const [studyActionMessage, setStudyActionMessage] = useState('');
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const chapterPgnRef = useRef<HTMLTextAreaElement>(null);
+  const gameSessionRef = useRef(gameSessionKey);
+  const [chapterImportError, setChapterImportError] = useState('');
+  const [chapterImporting, setChapterImporting] = useState(false);
+
+  useEffect(() => {
+    if (!gameSessionKey || gameSessionRef.current === gameSessionKey) return;
+    gameSessionRef.current = gameSessionKey;
+    setTree(parsed.tree);
+    setCurrent(parsed.tree?.root || null);
+    setBoardRevision((revision) => revision + 1);
+    setSaveState('saved');
+    setMoveError('');
+  }, [gameSessionKey]);
 
   if (!tree || !current) {
     return (
       <main className="screen analysis-board-screen">
-        <button className="back-link" onClick={onBack}>‹ Games</button>
+        <button className="back-link" onClick={onBack}>‹ {navigationLabel}</button>
         <h1>Unable to open game</h1>
         <p className="error-message">{parsed.error}</p>
       </main>
@@ -120,10 +182,15 @@ export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, 
     return last && 'from' in last ? [makeSquare(last.from), makeSquare(last.to)] : undefined;
   }, [activeNode.move?.uci]);
   const bestResult = engineResults.find((result) => result.line === 1);
-  const bestMoveArrow = useMemo<[Key, Key] | undefined>(() => {
-    const bestMove = bestResult?.pv[0] ? parseUci(bestResult.pv[0]) : undefined;
-    return bestMove && 'from' in bestMove ? [makeSquare(bestMove.from), makeSquare(bestMove.to)] : undefined;
-  }, [bestResult?.pv[0]]);
+  const engineArrows = useMemo(() => engineResults.slice(0, 3).flatMap((result) => {
+    const move = result.pv[0] ? parseUci(result.pv[0]) : undefined;
+    if (!move || !('from' in move)) return [];
+    return [{
+      orig: makeSquare(move.from),
+      dest: makeSquare(move.to),
+      brush: result.line === 1 ? 'green' : result.line === 2 ? 'blue' : 'yellow',
+    }];
+  }), [engineResults]);
 
   useEffect(() => {
     if (!engineEnabled) {
@@ -164,28 +231,32 @@ export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, 
       ...game,
       pgn,
       headers,
-      white: headers.White || game.white,
-      black: headers.Black || game.black,
+      white: headers.White ?? game.white,
+      black: headers.Black ?? game.black,
       result: headers.Result || '*',
-      event: headers.Event || game.event,
-      date: headers.Date || game.date,
+      event: headers.Event ?? game.event,
+      date: headers.Date ?? game.date,
     };
     onGameChange?.(updatedGame);
-    if (game.id === undefined) return;
+    if (!onPersist && game.id === undefined) return;
     setSaveState('saving');
     saveQueue.current = saveQueue.current
       .catch(() => undefined)
       .then(async () => {
-        const updated = await db.games.update(game.id!, {
-          pgn,
-          headers,
-          white: updatedGame.white,
-          black: updatedGame.black,
-          result: updatedGame.result,
-          event: updatedGame.event,
-          date: updatedGame.date,
-        });
-        if (!updated) throw new Error('This game no longer exists in the library.');
+        if (onPersist) {
+          await onPersist(updatedGame);
+        } else if (game.id !== undefined) {
+          const updated = await db.games.update(game.id, {
+            pgn,
+            headers,
+            white: updatedGame.white,
+            black: updatedGame.black,
+            result: updatedGame.result,
+            event: updatedGame.event,
+            date: updatedGame.date,
+          });
+          if (!updated) throw new Error('This game no longer exists in the library.');
+        }
         setSaveState('saved');
       })
       .catch(() => setSaveState('error'));
@@ -297,29 +368,165 @@ export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, 
   }
 
   function exportPgn() {
-    const url = URL.createObjectURL(new Blob([exportMoveTree(activeTree)], { type: 'application/x-chess-pgn' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `pocket-board-${(game.event || 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pgn`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadPgn(
+      exportMoveTree(activeTree),
+      `pocket-board-${(game.event || 'game').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pgn`,
+    );
+  }
+
+  async function openStudyPicker() {
+    setStudyActionError('');
+    setStudyActionMessage('');
+    try {
+      const savedStudies = await db.studies.orderBy('updatedAt').reverse().toArray();
+      setAvailableStudies(savedStudies);
+      setSelectedStudyId(savedStudies[0]?.id?.toString() || '');
+      setNewStudyTitle(game.event && game.event !== 'Analysis' ? game.event : `${game.white} vs ${game.black}`);
+      setStudyPickerOpen(true);
+    } catch (reason) {
+      setStudyActionError(reason instanceof Error ? reason.message : 'Could not open the study library.');
+    }
+  }
+
+  async function addCurrentGameToStudy() {
+    setStudyActionError('');
+    const headers = activeTree.headers;
+    const chapter: StudyChapter = {
+      id: crypto.randomUUID(),
+      pgn: exportMoveTree(activeTree),
+      title: game.event || 'Chapter',
+      headers,
+      white: headers.White ?? game.white,
+      black: headers.Black ?? game.black,
+      result: headers.Result || '*',
+      event: headers.Event ?? game.event,
+      date: headers.Date ?? game.date,
+      importedAt: Date.now(),
+    };
+    try {
+      if (selectedStudyId) {
+        const study = availableStudies.find((item) => item.id?.toString() === selectedStudyId);
+        if (!study?.id) throw new Error('Choose a study from the list.');
+        const chapters = [...study.chapters, chapter];
+        const updatedAt = Date.now();
+        const updated = await db.studies.update(study.id, { chapters, updatedAt });
+        if (!updated) throw new Error('This study no longer exists in the library.');
+        setStudyActionMessage(`Added this game to “${study.title}”.`);
+      } else {
+        const title = newStudyTitle.trim();
+        if (!title) throw new Error('Enter a title for the new study.');
+        const now = Date.now();
+        await db.studies.add({ title, tags: [], createdAt: now, updatedAt: now, chapters: [chapter] });
+        setStudyActionMessage(`Created “${title}” and added this game.`);
+      }
+      setStudyPickerOpen(false);
+    } catch (reason) {
+      setStudyActionError(reason instanceof Error ? reason.message : 'Could not add this game to a study.');
+    }
+  }
+
+  function updateHeader(name: string, value: string) {
+    saveTree({ ...activeTree, headers: { ...activeTree.headers, [name]: value } });
+  }
+
+  const headerLabels: Record<string, string> = {
+    Event: 'Event',
+    Site: 'Site',
+    Date: 'Date',
+    Round: 'Round',
+    White: 'White',
+    Black: 'Black',
+    Result: 'Result',
+    WhiteElo: 'White Elo',
+    BlackElo: 'Black Elo',
+    ECO: 'ECO',
+    Opening: 'Opening',
+  };
+  const displayedHeaders = [...new Set([...Object.keys(headerLabels), ...Object.keys(activeTree.headers)])];
+
+  async function importChapterText() {
+    if (!studyWorkspace || !chapterPgnRef.current) return;
+    setChapterImporting(true);
+    setChapterImportError('');
+    try {
+      await studyWorkspace.onAddChapters(chapterPgnRef.current.value);
+      chapterPgnRef.current.value = '';
+    } catch (reason) {
+      setChapterImportError(reason instanceof Error ? reason.message : 'Could not add PGN chapters.');
+    } finally {
+      setChapterImporting(false);
+    }
+  }
+
+  async function addNewChapter() {
+    if (!studyWorkspace) return;
+    setChapterImporting(true);
+    setChapterImportError('');
+    try {
+      await studyWorkspace.onAddNewChapter();
+    } catch (reason) {
+      setChapterImportError(reason instanceof Error ? reason.message : 'Could not create a new chapter.');
+    } finally {
+      setChapterImporting(false);
+    }
   }
 
   return (
     <main className="screen analysis-board-screen">
+      {studyWorkspace && <section className="study-workspace-header" aria-label="Study details">
+        <div className="study-workspace-field study-title-field">
+          <label htmlFor={`study-title-${studyWorkspace.id}`}>Study</label>
+          <input
+            id={`study-title-${studyWorkspace.id}`}
+            key={`study-title-${studyWorkspace.id}`}
+            defaultValue={studyWorkspace.title}
+            aria-label="Study title"
+            onBlur={(event) => {
+              const title = event.currentTarget.value.trim();
+              if (title && title !== studyWorkspace.title) void studyWorkspace.onStudyTitleChange(title);
+              else if (!title) event.currentTarget.value = studyWorkspace.title;
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+          />
+        </div>
+        <div className="study-workspace-field chapter-title-field">
+          <label htmlFor={`chapter-title-${studyWorkspace.chapterId}`}>Current chapter</label>
+          <input
+            id={`chapter-title-${studyWorkspace.chapterId}`}
+            key={`chapter-title-${studyWorkspace.chapterId}`}
+            defaultValue={studyWorkspace.chapterTitle}
+            aria-label="Current chapter title"
+            onBlur={(event) => {
+              const title = event.currentTarget.value.trim();
+              if (title && title !== studyWorkspace.chapterTitle) void studyWorkspace.onChapterTitleChange(title);
+              else if (!title) event.currentTarget.value = studyWorkspace.chapterTitle;
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+          />
+        </div>
+      </section>}
       <div className="analysis-board-toolbar">
-        <button className="back-link" onClick={onOpenGames}>‹ Games</button>
+        <button className="back-link" onClick={onOpenGames}>‹ {navigationLabel}</button>
         <div className="analysis-toolbar-actions">
+          {studyWorkspace && <>
+            <button className="analysis-toolbar-button" onClick={studyWorkspace.onExportStudy}>Export study</button>
+            <button className="analysis-toolbar-button study-delete-button" onClick={studyWorkspace.onDeleteStudy}>Delete study</button>
+          </>}
           <button className="analysis-toolbar-button" onClick={() => onSetupPosition?.(activeNode.fen)}>Set up position</button>
           <button className="analysis-toolbar-button reset-analysis" onClick={resetToStart}>Reset</button>
+          {!studyWorkspace && <button className="analysis-toolbar-button add-to-study-button" onClick={() => void openStudyPicker()}>Add to study</button>}
           <button className="secondary-button analysis-export" onClick={exportPgn}>Export PGN <span>↓</span></button>
         </div>
       </div>
-      <header className="analysis-game-heading">
-        <p className="eyebrow">ANALYSIS</p>
+      {!studyWorkspace && <header className="analysis-game-heading">
+        <p className="eyebrow">{headingLabel}</p>
         <h1>{game.event}</h1>
         <p>{game.white} <span>vs</span> {game.black} <b>{game.result}</b></p>
-      </header>
+      </header>}
       <div className="analysis-save-status" role="status">{saveState === 'saving' ? 'Saving changes…' : saveState === 'error' ? 'Could not save changes' : 'Saved locally'}</div>
       <div className="analysis-layout">
         <section className="analysis-board-column" aria-label="Analysis board">
@@ -331,14 +538,14 @@ export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, 
               orientation={flipped ? 'black' : 'white'}
               lastMove={lastMove}
               destinations={destinations}
-              bestMove={engineEnabled ? bestMoveArrow : undefined}
+              bestMoves={engineEnabled ? engineArrows : []}
               positionKey={boardRevision}
               autoCastle
               movable
               onMove={handleBoardMove}
             />
+            {promotionRequest && <div className="promotion-backdrop board-promotion-backdrop"><section className="promotion-picker" role="dialog" aria-modal="true" aria-label="Choose promotion piece"><h2>Promote pawn</h2><div>{(['queen', 'rook', 'bishop', 'knight'] as const).map((role) => <button key={role} onClick={() => choosePromotion(role)}>{role}</button>)}</div><button className="quiet-button" onClick={() => { setPromotionRequest(null); setBoardRevision((revision) => revision + 1); }}>Cancel</button></section></div>}
           </div>
-          {promotionRequest && <div className="promotion-backdrop"><section className="promotion-picker" role="dialog" aria-modal="true" aria-label="Choose promotion piece"><h2>Promote pawn</h2><div>{(['queen', 'rook', 'bishop', 'knight'] as const).map((role) => <button key={role} onClick={() => choosePromotion(role)}>{role}</button>)}</div><button className="quiet-button" onClick={() => { setPromotionRequest(null); setBoardRevision((revision) => revision + 1); }}>Cancel</button></section></div>}
           {moveError && <p className="error-message analysis-move-error" role="alert">{moveError}</p>}
           <div className="analysis-board-controls">
             <button aria-label="First move" title="First move" onClick={() => setCurrent(activeTree.root)}>⇤</button>
@@ -350,6 +557,30 @@ export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, 
           </div>
         </section>
         <aside className="analysis-sidebar" aria-label="Game notation and engine analysis">
+          {studyWorkspace && <section className="study-chapters-panel">
+            <div className="analysis-section-heading"><h2>Chapters</h2><span>{studyWorkspace.chapters.length}</span></div>
+            <ol className="study-workspace-chapters">
+              {studyWorkspace.chapters.map((chapter, index) => (
+                <li key={chapter.id} className={chapter.id === studyWorkspace.chapterId ? 'active' : ''}>
+                  <button onClick={() => studyWorkspace.onSelectChapter(chapter.id)} aria-current={chapter.id === studyWorkspace.chapterId ? 'page' : undefined}>
+                    <span className="study-chapter-number">{index + 1}</span>
+                    <span className="study-chapter-copy"><strong>{chapter.title}</strong><small>{chapter.white} vs {chapter.black} · {chapter.result}</small></span>
+                    <span className="open-chevron" aria-hidden="true">›</span>
+                  </button>
+                  <button className="study-chapter-export" onClick={() => downloadPgn(chapter.pgn, `study-chapter-${index + 1}.pgn`)} aria-label={`Export ${chapter.title} as PGN`}>↓</button>
+                </li>
+              ))}
+            </ol>
+            <div className="study-chapter-import">
+              <button className="secondary-button" onClick={() => void addNewChapter()} disabled={chapterImporting}>Add new chapter</button>
+              <details className="paste-panel">
+                <summary>Import PGN chapters</summary>
+                <textarea ref={chapterPgnRef} rows={4} aria-label="Paste PGN games to add as chapters" placeholder={'[Event "Casual game"]\n[White "Player one"]\n[Black "Player two"]\n\n1. e4 e5 ...'} />
+                <button className="secondary-button" onClick={() => void importChapterText()} disabled={chapterImporting}>Add chapters</button>
+              </details>
+              {chapterImportError && <p className="error-message" role="alert">{chapterImportError}</p>}
+            </div>
+          </section>}
           <AnalysisMoveList root={activeTree.root} current={activeNode} onSelect={setCurrent} onPromote={handlePromote} onDelete={handleDelete} />
           <section className="engine-controls">
             <div className="engine-toggle-copy"><strong>Engine</strong><small>{engineEnabled ? 'On' : 'Off'} · Stockfish on this device</small></div>
@@ -360,16 +591,43 @@ export default function AnalysisBoardView({ game, onBack, onOpenGames = onBack, 
           {engineError && <p className="error-message engine-error" role="alert">{engineError}</p>}
           {engineEnabled && <section className="engine-lines">
             <div className="analysis-section-heading"><h2>Engine lines</h2><span>{bestResult ? `Depth ${bestResult.depth}` : 'Thinking…'}</span></div>
-            {engineResults.map((result) => <button className="engine-line" key={result.line} onClick={() => addEngineLine(result.pv)}><strong>{formatEngineScore(result)}</strong><span>{principalVariationSan(position, result.pv)}</span><small>{result.depth}</small></button>)}
+            <div className="engine-arrow-legend"><span><i className="priority-one" /> Best</span><span><i className="priority-two" /> 2nd</span><span><i className="priority-three" /> 3rd</span></div>
+            {engineResults.map((result) => <button className="engine-line" key={result.line} onClick={() => addEngineLine(result.pv)}><small className={`engine-priority engine-priority-${result.line}`}>{result.line}</small><strong>{formatEngineScore(result)}</strong><span>{principalVariationSan(position, result.pv)}</span><small>{result.depth}</small></button>)}
             {engineResults.length === 0 && <p className="muted-copy">Stockfish is evaluating this position.</p>}
           </section>}
           <MoveAnnotationPanel node={activeNode} onComment={handleComment} onSymbol={handleSymbol} />
           <section className="analysis-headers">
             <div className="analysis-section-heading"><h2>Game headers</h2><span>{Object.keys(activeTree.headers).length}</span></div>
-            <dl>{Object.entries(activeTree.headers).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+            <dl>{displayedHeaders.map((name) => {
+              const label = headerLabels[name] || name;
+              const inputId = `pgn-header-${name}`;
+              return <div key={name}>
+                <dt><label htmlFor={inputId}>{label}</label></dt>
+                <dd><input
+                  id={inputId}
+                  defaultValue={activeTree.headers[name] || ''}
+                  aria-label={`${label} PGN header`}
+                  onBlur={(event) => {
+                    if (event.currentTarget.value !== (activeTree.headers[name] || '')) updateHeader(name, event.currentTarget.value);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur();
+                  }}
+                /></dd>
+              </div>;
+            })}</dl>
           </section>
         </aside>
       </div>
+      {studyActionMessage && <p className="success-message analysis-study-message" role="status">{studyActionMessage}</p>}
+      {studyActionError && <p className="error-message analysis-study-message" role="alert">{studyActionError}</p>}
+      {studyPickerOpen && <div className="promotion-backdrop"><section className="promotion-picker study-picker" role="dialog" aria-modal="true" aria-labelledby="study-picker-title">
+        <h2 id="study-picker-title">Add game to a study</h2>
+        <label className="study-picker-field"><span>Existing study</span><select value={selectedStudyId} onChange={(event) => setSelectedStudyId(event.target.value)}><option value="">Create a new study</option>{availableStudies.map((study) => <option key={study.id} value={study.id}>{study.title} · {study.chapters.length} {study.chapters.length === 1 ? 'game' : 'games'}</option>)}</select></label>
+        {!selectedStudyId && <label className="study-picker-field"><span>New study title</span><input value={newStudyTitle} onChange={(event) => setNewStudyTitle(event.target.value)} /></label>}
+        {studyActionError && <p className="error-message" role="alert">{studyActionError}</p>}
+        <div className="study-picker-actions"><button className="secondary-button" onClick={() => setStudyPickerOpen(false)}>Cancel</button><button className="primary-button" onClick={() => void addCurrentGameToStudy()}>Add game</button></div>
+      </section></div>}
     </main>
   );
 }

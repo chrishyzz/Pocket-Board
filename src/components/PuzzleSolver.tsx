@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PuzzleRecord } from '../db';
 import { Rating } from 'ts-fsrs';
 import type { PuzzleReviewGrade } from '../lib/puzzleReviews';
-import { formatPuzzleCategory } from '../lib/puzzleCategories';
+import { formatPuzzleCategory, sortPuzzleThemes } from '../lib/puzzleCategories';
 import ChessBoard from './ChessBoard';
 
 interface PositionFrame {
@@ -34,6 +34,7 @@ interface PuzzleSolverProps {
   onGradeChange?: (grade: PuzzleReviewGrade) => void;
   onMistake?: () => void;
   onNext: () => void;
+  onViewInAnalysis?: (fen: string) => void;
 }
 
 function parsePuzzle(puzzle: PuzzleRecord) {
@@ -77,7 +78,7 @@ function formatTime(milliseconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue = true, onSolved, onFailed, reviewGrade, onGradeChange, onMistake, onNext }: PuzzleSolverProps) {
+export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue = true, onSolved, onFailed, reviewGrade, onGradeChange, onMistake, onNext, onViewInAnalysis }: PuzzleSolverProps) {
   const parsed = useMemo(() => {
     try {
       return { value: parsePuzzle(puzzle), error: '' };
@@ -87,6 +88,7 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
   }, [puzzle]);
   const [moveIndex, setMoveIndex] = useState(0);
   const [mistakes, setMistakes] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [feedback, setFeedback] = useState<'wrong' | 'correct' | 'solved' | 'failed' | null>(null);
   const [countedMistake, setCountedMistake] = useState(false);
   const [playBothSides, setPlayBothSides] = useState(false);
@@ -111,6 +113,13 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
     && parsedFrames[moveIndex].turn !== parsedStartedColor;
 
   useEffect(() => () => window.clearTimeout(feedbackTimer.current), []);
+  useEffect(() => {
+    if (feedback === 'solved' || feedback === 'failed') return;
+    const updateElapsed = () => setElapsedMs(Date.now() - startedAt.current);
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 250);
+    return () => window.clearInterval(timer);
+  }, [feedback]);
 
   useEffect(() => {
     if (!parsedFrames || !parsedMoves || !parsedStartedColor) return;
@@ -118,8 +127,10 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
       if (moveIndex > 0 && !solvedOnce.current) {
         solvedOnce.current = true;
         window.clearTimeout(feedbackTimer.current);
+        const timeMs = Date.now() - startedAt.current;
+        setElapsedMs(timeMs);
         setFeedback('solved');
-        callbacks.current.onSolved({ timeMs: Date.now() - startedAt.current, mistakes: mistakeCount.current });
+        callbacks.current.onSolved({ timeMs, mistakes: mistakeCount.current });
       }
       return;
     }
@@ -139,6 +150,7 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
   function reportFailed() {
     if (solvedOnce.current) return;
     solvedOnce.current = true;
+    setElapsedMs(Date.now() - startedAt.current);
     setFeedback('failed');
     callbacks.current.onFailed?.({ timeMs: Date.now() - startedAt.current, mistakes: mistakeCount.current });
   }
@@ -185,13 +197,13 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
       <div className="puzzle-session-heading">
         <div>
           {progress && <p className="puzzle-progress">{progress}</p>}
-          <h2>{puzzle.themes.map(formatPuzzleCategory).join(' · ') || 'Puzzle'}</h2>
+          <h2>{sortPuzzleThemes(puzzle.themes).map(formatPuzzleCategory).join(' · ') || 'Puzzle'}</h2>
         </div>
         <span className="puzzle-rating">{puzzle.rating}</span>
       </div>
       <div className="puzzle-category-tags">
         <span className="puzzle-category-label">Themes</span>
-        {puzzle.themes.map((theme) => <span className="puzzle-category-tag" key={theme}>{formatPuzzleCategory(theme)}</span>)}
+        {sortPuzzleThemes(puzzle.themes).map((theme) => <span className="puzzle-category-tag" key={theme}>{formatPuzzleCategory(theme)}</span>)}
         {puzzle.openingTags.length > 0 && <>
           <span className="puzzle-category-label">Opening</span>
           {puzzle.openingTags.map((tag) => <span className="puzzle-category-tag" key={tag}>{formatPuzzleCategory(tag)}</span>)}
@@ -255,7 +267,7 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
         </section>
       )}
       <div className="puzzle-session-footer">
-        <div className="puzzle-stat"><span>Time</span><strong>{feedback === 'solved' ? formatTime(Date.now() - startedAt.current) : 'Running'}</strong></div>
+        <div className="puzzle-stat"><span>Time</span><strong>{formatTime(elapsedMs)}</strong></div>
         <div className="puzzle-stat"><span>Mistakes</span><strong>{mistakes}</strong></div>
       </div>
       {feedback === 'solved' && onGradeChange && reviewGrade !== undefined && <div className="review-grade-picker" role="group" aria-label="Rate this review"><span>Rate this review</span><div>{[
@@ -265,6 +277,7 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
         { value: Rating.Easy, label: 'Easy' },
       ].map((option) => <button key={option.value} disabled={!canContinue} className={reviewGrade === option.value ? 'selected' : ''} aria-pressed={reviewGrade === option.value} onClick={() => onGradeChange(option.value)}>{option.label}</button>)}</div></div>}
       {(feedback === 'solved' || feedback === 'failed') && <button className="primary-button puzzle-next" onClick={onNext} disabled={!canContinue}>{canContinue ? nextLabel : 'Saving review…'}<span>›</span></button>}
+      {onViewInAnalysis && <button type="button" className="secondary-button puzzle-analysis-button" onClick={() => onViewInAnalysis(frames[1].fen)}>View in analysis</button>}
     </section>
   );
 }

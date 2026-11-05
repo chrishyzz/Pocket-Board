@@ -1,6 +1,6 @@
 import { useId, useMemo } from 'react';
 import type { PuzzleRecord } from '../db';
-import { formatPuzzleCategory } from '../lib/puzzleCategories';
+import { formatPuzzleCategory, sortPuzzleThemes } from '../lib/puzzleCategories';
 
 interface PuzzleCategoryFiltersProps {
   puzzles: PuzzleRecord[];
@@ -19,7 +19,7 @@ export default function PuzzleCategoryFilters({
 }: PuzzleCategoryFiltersProps) {
   const openingTagsId = useId();
   const { themes, openingTags } = useMemo(() => ({
-    themes: [...new Set(puzzles.flatMap((puzzle) => puzzle.themes))].sort(),
+    themes: sortPuzzleThemes([...new Set(puzzles.flatMap((puzzle) => puzzle.themes))]),
     openingTags: [...new Set(puzzles.flatMap((puzzle) => puzzle.openingTags))].sort(),
   }), [puzzles]);
 

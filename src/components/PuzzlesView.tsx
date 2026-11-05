@@ -8,9 +8,10 @@ interface PuzzlesViewProps {
   puzzles: PuzzleRecord[];
   section: PuzzleSection;
   onSectionChange: (section: PuzzleSection) => void;
+  onViewInAnalysis: (puzzle: PuzzleRecord) => void;
 }
 
-export default function PuzzlesView({ puzzles, section, onSectionChange }: PuzzlesViewProps) {
+export default function PuzzlesView({ puzzles, section, onSectionChange, onViewInAnalysis }: PuzzlesViewProps) {
   return (
     <main className="screen puzzles-screen">
       <header className="screen-heading puzzle-heading">
@@ -20,7 +21,7 @@ export default function PuzzlesView({ puzzles, section, onSectionChange }: Puzzl
         <button role="tab" aria-selected={section === 'solve'} className={section === 'solve' ? 'active' : ''} onClick={() => onSectionChange('solve')}>Solve</button>
         <button role="tab" aria-selected={section === 'woodpecker'} className={section === 'woodpecker' ? 'active' : ''} onClick={() => onSectionChange('woodpecker')}>Woodpecker</button>
       </div>
-      {section === 'solve' ? <PuzzleSolveView puzzles={puzzles} /> : <WoodpeckerView puzzles={puzzles} />}
+      {section === 'solve' ? <PuzzleSolveView puzzles={puzzles} onViewInAnalysis={onViewInAnalysis} /> : <WoodpeckerView puzzles={puzzles} />}
     </main>
   );
 }

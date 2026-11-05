@@ -7,9 +7,26 @@ import FreeBoardView from './FreeBoardView';
 import GamesView from './GamesView';
 import SettingsPanel from './SettingsPanel';
 
-function makeStartingGame(): StoredGame {
-  const headers = { Event: 'Analysis', White: 'White', Black: 'Black', Result: '*' };
-  const pgn = `${Object.entries(headers).map(([name, value]) => `[${name} "${value}"]`).join('\n')}\n\n*`;
+interface InitialAnalysisPosition {
+  fen: string;
+  title: string;
+}
+
+function makeStartingGame(initialPosition?: InitialAnalysisPosition | null): StoredGame {
+  const headers: Record<string, string> = {
+    Event: initialPosition?.title || 'Analysis',
+    White: 'White',
+    Black: 'Black',
+    Result: '*',
+  };
+  if (initialPosition) {
+    headers.SetUp = '1';
+    headers.FEN = initialPosition.fen;
+  }
+  const pgnHeaders = Object.entries(headers).map(([name, value]) =>
+    `[${name} "${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`,
+  ).join('\n');
+  const pgn = `${pgnHeaders}\n\n*`;
   return {
     pgn,
     headers,
@@ -22,14 +39,19 @@ function makeStartingGame(): StoredGame {
   };
 }
 
-export default function AnalysisView() {
+interface AnalysisViewProps {
+  initialPosition?: InitialAnalysisPosition | null;
+}
+
+export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
   const [games, setGames] = useState<StoredGame[]>([]);
-  const [selectedGame, setSelectedGame] = useState<StoredGame>(makeStartingGame);
+  const [selectedGame, setSelectedGame] = useState<StoredGame>(() => makeStartingGame(initialPosition));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
-  const [setupFen, setSetupFen] = useState(INITIAL_FEN);
+  const [setupFen, setSetupFen] = useState(initialPosition?.fen || INITIAL_FEN);
   const [sessionKey, setSessionKey] = useState(0);
+  const [engineInitiallyEnabled] = useState(!initialPosition);
 
   const refreshGames = useCallback(async () => {
     setGames(await db.games.orderBy('importedAt').reverse().toArray());
@@ -86,6 +108,7 @@ export default function AnalysisView() {
   return <AnalysisBoardView
     key={sessionKey}
     game={selectedGame}
+    initialEngineEnabled={engineInitiallyEnabled}
     onBack={() => setGamesOpen(true)}
     onOpenGames={() => { void refreshGames(); setGamesOpen(true); }}
     onSetupPosition={(fen) => { setSetupFen(fen); setSetupOpen(true); }}

@@ -13,6 +13,20 @@ export interface StoredGame {
   importedAt: number;
 }
 
+export interface StudyChapter extends Omit<StoredGame, 'id'> {
+  id: string;
+  title?: string;
+}
+
+export interface StudyRecord {
+  id?: number;
+  title: string;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+  chapters: StudyChapter[];
+}
+
 export interface PuzzleRecord {
   id: string;
   fen: string;
@@ -68,6 +82,7 @@ export interface PuzzleStudySettings {
   dailyNewLimit: number;
   newCountDate: string;
   newCount: number;
+  puzzleRatingMaximum?: number;
 }
 
 export interface WoodpeckerCycle {
@@ -97,6 +112,7 @@ class PocketBoardDatabase extends Dexie {
   reviewCards!: EntityTable<PuzzleReviewCard, 'puzzleId'>;
   studySettings!: EntityTable<PuzzleStudySettings, 'id'>;
   puzzleCatalogMetadata!: EntityTable<PuzzleCatalogMetadata, 'id'>;
+  studies!: EntityTable<StudyRecord, 'id'>;
 
   constructor() {
     super('pocket-board');
@@ -125,6 +141,16 @@ class PocketBoardDatabase extends Dexie {
       reviewCards: '&puzzleId, dueAt',
       studySettings: '&id',
       puzzleCatalogMetadata: '&id',
+    });
+    this.version(5).stores({
+      games: '++id, white, black, event, date, importedAt',
+      puzzles: '&id, rating, *themes, *openingTags',
+      attempts: '++id, puzzleId, date, mode, setId, cycle',
+      woodpeckerSets: '++id, name, createdAt',
+      reviewCards: '&puzzleId, dueAt',
+      studySettings: '&id',
+      puzzleCatalogMetadata: '&id',
+      studies: '++id, title, createdAt, updatedAt, *tags',
     });
   }
 }

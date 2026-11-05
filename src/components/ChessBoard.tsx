@@ -1,5 +1,6 @@
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
+import type { DrawShape } from 'chessground/draw';
 import type { Color, Key } from 'chessground/types';
 import { makeSquare } from 'chessops/util';
 import { useEffect, useRef } from 'react';
@@ -13,7 +14,7 @@ interface ChessBoardProps {
   movable: boolean;
   positionKey?: number;
   autoCastle?: boolean;
-  bestMove?: [Key, Key];
+  bestMoves?: DrawShape[];
   onMove?: (from: string, to: string) => void;
   onSquareClick?: (square: Key) => void;
 }
@@ -27,7 +28,7 @@ export default function ChessBoard({
   movable,
   positionKey,
   autoCastle,
-  bestMove,
+  bestMoves,
   onMove,
   onSquareClick,
 }: ChessBoardProps) {
@@ -76,8 +77,8 @@ export default function ChessBoard({
   }, [fen, turnColor, orientation, lastMove, destinations, movable, positionKey]);
 
   useEffect(() => {
-    boardRef.current?.setAutoShapes(bestMove ? [{ orig: bestMove[0], dest: bestMove[1], brush: 'green' }] : []);
-  }, [bestMove]);
+    boardRef.current?.setAutoShapes(bestMoves || []);
+  }, [bestMoves]);
 
   return <div className="board-frame"><div className="cg-wrap" ref={elementRef} /></div>;
 }

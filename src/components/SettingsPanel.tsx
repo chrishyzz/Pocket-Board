@@ -136,7 +136,12 @@ function restoreReviewCard(value: unknown): PuzzleReviewCard {
 
 function restoreStudySettings(value: unknown): PuzzleStudySettings {
   const settings = asRecord(value);
-  if (settings.id !== 'puzzle-study' || typeof settings.dailyNewLimit !== 'number' || typeof settings.newCountDate !== 'string' || typeof settings.newCount !== 'number') {
+  if (settings.id !== 'puzzle-study'
+    || typeof settings.dailyNewLimit !== 'number'
+    || typeof settings.newCountDate !== 'string'
+    || typeof settings.newCount !== 'number'
+    || (settings.puzzleRatingMaximum !== undefined
+      && (typeof settings.puzzleRatingMaximum !== 'number' || !Number.isFinite(settings.puzzleRatingMaximum) || settings.puzzleRatingMaximum < 0))) {
     throw new Error('Backup contains invalid puzzle study settings.');
   }
   return settings as unknown as PuzzleStudySettings;
