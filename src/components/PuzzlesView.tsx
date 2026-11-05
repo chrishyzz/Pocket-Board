@@ -21,7 +21,7 @@ export default function PuzzlesView({ puzzles, section, onSectionChange, onViewI
         <button role="tab" aria-selected={section === 'solve'} className={section === 'solve' ? 'active' : ''} onClick={() => onSectionChange('solve')}>Solve</button>
         <button role="tab" aria-selected={section === 'woodpecker'} className={section === 'woodpecker' ? 'active' : ''} onClick={() => onSectionChange('woodpecker')}>Woodpecker</button>
       </div>
-      {section === 'solve' ? <PuzzleSolveView puzzles={puzzles} onViewInAnalysis={onViewInAnalysis} /> : <WoodpeckerView puzzles={puzzles} />}
+      {section === 'solve' ? <PuzzleSolveView puzzles={puzzles} onViewInAnalysis={onViewInAnalysis} /> : <WoodpeckerView puzzles={puzzles} onViewInAnalysis={onViewInAnalysis} />}
     </main>
   );
 }

@@ -197,7 +197,7 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
       <div className="puzzle-session-heading">
         <div>
           {progress && <p className="puzzle-progress">{progress}</p>}
-          <h2>{sortPuzzleThemes(puzzle.themes).map(formatPuzzleCategory).join(' · ') || 'Puzzle'}</h2>
+          <h2>Puzzle</h2>
         </div>
         <span className="puzzle-rating">{puzzle.rating}</span>
       </div>

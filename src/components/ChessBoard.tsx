@@ -15,6 +15,7 @@ interface ChessBoardProps {
   positionKey?: number;
   autoCastle?: boolean;
   bestMoves?: DrawShape[];
+  annotation?: { square: Key; symbol: string; tone: string };
   onMove?: (from: string, to: string) => void;
   onSquareClick?: (square: Key) => void;
 }
@@ -29,6 +30,7 @@ export default function ChessBoard({
   positionKey,
   autoCastle,
   bestMoves,
+  annotation,
   onMove,
   onSquareClick,
 }: ChessBoardProps) {
@@ -86,5 +88,13 @@ export default function ChessBoard({
     boardRef.current?.setAutoShapes(bestMoves || []);
   }, [bestMoves]);
 
-  return <div className="board-frame"><div className="cg-wrap" ref={elementRef} /></div>;
+  const file = annotation ? annotation.square.charCodeAt(0) - 97 : 0;
+  const rank = annotation ? Number(annotation.square[1]) - 1 : 0;
+  const column = orientation === 'white' ? file + 1 : 8 - file;
+  const row = orientation === 'white' ? 8 - rank : rank + 1;
+
+  return <div className="board-frame">
+    <div className="cg-wrap" ref={elementRef} />
+    {annotation && <div className="board-annotation-grid" aria-hidden="true"><span className={`board-annotation board-annotation-${annotation.tone}`} style={{ gridColumn: column, gridRow: row }}>{annotation.symbol}</span></div>}
+  </div>;
 }

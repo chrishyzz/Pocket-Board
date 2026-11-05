@@ -51,7 +51,7 @@ export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupFen, setSetupFen] = useState(initialPosition?.fen || INITIAL_FEN);
   const [sessionKey, setSessionKey] = useState(0);
-  const [engineInitiallyEnabled] = useState(!initialPosition);
+  const [engineInitiallyEnabled] = useState(false);
 
   const refreshGames = useCallback(async () => {
     setGames(await db.games.orderBy('importedAt').reverse().toArray());

@@ -5,6 +5,7 @@ import PuzzleSolver from './PuzzleSolver';
 
 interface WoodpeckerViewProps {
   puzzles: PuzzleRecord[];
+  onViewInAnalysis: (puzzle: PuzzleRecord) => void;
 }
 
 type WoodpeckerPage = 'home' | 'new' | 'run';
@@ -32,7 +33,7 @@ function shuffled<T>(items: T[]) {
   return copy;
 }
 
-export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
+export default function WoodpeckerView({ puzzles, onViewInAnalysis }: WoodpeckerViewProps) {
   const [page, setPage] = useState<WoodpeckerPage>('home');
   const [sets, setSets] = useState<WoodpeckerSet[]>([]);
   const [activeSet, setActiveSet] = useState<WoodpeckerSet | null>(null);
@@ -41,6 +42,8 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
   const [notice, setNotice] = useState('');
   const [solverKey, setSolverKey] = useState(0);
   const [clockNow, setClockNow] = useState(Date.now());
+  const [editingSetId, setEditingSetId] = useState<number | null>(null);
+  const [editingSetName, setEditingSetName] = useState('');
   const activeSetRef = useRef<WoodpeckerSet | null>(null);
 
   function updateActiveSet(next: WoodpeckerSet | null) {
@@ -142,6 +145,16 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
     if (set.id === undefined || !window.confirm(`Delete “${set.name}”?`)) return;
     await db.woodpeckerSets.delete(set.id);
     await refreshSets();
+  }
+
+  async function saveSetName(set: WoodpeckerSet) {
+    const name = editingSetName.trim();
+    if (set.id === undefined || !name) return;
+    const updated = { ...set, name };
+    await db.woodpeckerSets.put(updated);
+    setSets((previous) => previous.map((item) => item.id === set.id ? updated : item));
+    if (activeSetRef.current?.id === set.id) updateActiveSet(updated);
+    setEditingSetId(null);
   }
 
   async function recordMistake() {
@@ -249,6 +262,7 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
           onSolved={(result) => void recordSolved(result)}
           onMistake={() => void recordMistake()}
           onNext={() => void continueSet()}
+          onViewInAnalysis={(fen) => onViewInAnalysis({ ...activePuzzle, fen })}
         />
       </div>
     );
@@ -269,6 +283,11 @@ export default function WoodpeckerView({ puzzles }: WoodpeckerViewProps) {
                   <span className="woodpecker-set-main"><strong>{set.name}</strong><small>{set.currentIndex} / {set.puzzleIds.length} this cycle · {set.cycles.length} {set.cycles.length === 1 ? 'cycle' : 'cycles'} complete</small></span>
                   <span className="woodpecker-best">{bestCycleTime(set)}<small>best</small></span>
                 </button>
+                {editingSetId === set.id ? <form className="woodpecker-set-rename" onSubmit={(event) => { event.preventDefault(); void saveSetName(set); }}>
+                  <input aria-label="Woodpecker set name" value={editingSetName} onChange={(event) => setEditingSetName(event.target.value)} autoFocus />
+                  <button type="submit" disabled={!editingSetName.trim()}>Save</button>
+                  <button type="button" onClick={() => setEditingSetId(null)}>Cancel</button>
+                </form> : <button className="woodpecker-set-edit" onClick={() => { setEditingSetId(set.id ?? null); setEditingSetName(set.name); }}>Edit name</button>}
                 <button className="delete-button" onClick={() => void deleteSet(set)} aria-label={`Delete ${set.name}`}>×</button>
               </li>
             ))}

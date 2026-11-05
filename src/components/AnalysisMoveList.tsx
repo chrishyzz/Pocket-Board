@@ -28,8 +28,8 @@ export default function AnalysisMoveList({ root, current, onSelect, onPromote, o
         <details className="analysis-move-menu">
           <summary aria-label={`Options for ${node.move?.san}`}>···</summary>
           <div className="analysis-move-menu-items">
-            <button disabled={index === 0} onClick={() => onPromote(parent, index)}>Make main line</button>
-            <button className="destructive-action" disabled={index === 0} onClick={() => onDelete(parent, index)}>Delete variation</button>
+            <button type="button" disabled={index === 0} onClick={(event) => { event.stopPropagation(); onPromote(parent, index); }}>Make main line</button>
+            <button type="button" className="destructive-action" disabled={index === 0} onClick={(event) => { event.stopPropagation(); onDelete(parent, index); }}>Delete variation</button>
           </div>
         </details>
       </div>

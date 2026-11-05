@@ -1,4 +1,4 @@
-import { makeSquare, parseSquare, parseUci } from 'chessops/util';
+import { kingCastlesTo, makeSquare, parseSquare, parseUci } from 'chessops/util';
 import { makeSan } from 'chessops/san';
 import { INITIAL_FEN } from 'chessops/fen';
 import type { Key } from 'chessground/types';
@@ -95,6 +95,12 @@ function whiteScorePercent(result?: EngineResult) {
   return Math.max(3, Math.min(97, 100 / (1 + Math.exp(-result.score.value * Math.LN10 / 400))));
 }
 
+function annotationTone(symbol: string) {
+  if (symbol === '!' || symbol === '!!') return 'positive';
+  if (symbol === '?' || symbol === '??') return 'negative';
+  return 'caution';
+}
+
 function principalVariationSan(position: ReturnType<typeof positionForNode>, pv: string[]) {
   const line = position.clone();
   return pv.slice(0, 12).flatMap((uci) => {
@@ -126,7 +132,7 @@ export default function AnalysisBoardView({
   headingLabel = 'ANALYSIS',
   studyWorkspace,
   gameSessionKey,
-  initialEngineEnabled = true,
+  initialEngineEnabled = false,
 }: AnalysisBoardViewProps) {
   const parsed = useMemo(() => treeFor(game.pgn), [game.pgn]);
   const [tree, setTree] = useState<MoveTree | null>(parsed.tree);
@@ -176,12 +182,29 @@ export default function AnalysisBoardView({
   const activeTree = tree as MoveTree;
   const activeNode = current as MoveTreeNode;
   const position = useMemo(() => positionForNode(activeTree, activeNode), [activeTree, activeNode]);
-  const destinations = useMemo(() => new Map([...position.allDests()].map(([from, to]) => [from, [...to]])), [position]);
+  const destinations = useMemo(() => new Map([...position.allDests()].map(([from, to]) => {
+    const piece = position.board.get(from);
+    const castlingRooks = position.castles.rook[position.turn];
+    const displayDestinations = Array.from(to, (square) => {
+      if (piece?.role !== 'king') return square;
+      if (square === castlingRooks.a) return kingCastlesTo(position.turn, 'a');
+      if (square === castlingRooks.h) return kingCastlesTo(position.turn, 'h');
+      return square;
+    });
+    return [from, displayDestinations];
+  })), [position]);
   const lastMove = useMemo<[Key, Key] | undefined>(() => {
     const last = activeNode.move ? parseUci(activeNode.move.uci) : undefined;
     return last && 'from' in last ? [makeSquare(last.from), makeSquare(last.to)] : undefined;
   }, [activeNode.move?.uci]);
   const bestResult = engineResults.find((result) => result.line === 1);
+  const moveAnnotation = activeNode.move && activeNode.symbols?.length
+    ? (() => {
+      const move = parseUci(activeNode.move!.uci);
+      const symbol = activeNode.symbols![0];
+      return move && 'from' in move ? { square: makeSquare(move.to), symbol, tone: annotationTone(symbol) } : undefined;
+    })()
+    : undefined;
   const engineArrows = useMemo(() => engineResults.slice(0, 3).flatMap((result) => {
     const move = result.pv[0] ? parseUci(result.pv[0]) : undefined;
     if (!move || !('from' in move)) return [];
@@ -284,7 +307,13 @@ export default function AnalysisBoardView({
 
   function handleBoardMove(from: string, to: string) {
     const fromSquare = parseSquare(from);
+    const toSquare = parseSquare(to);
     const piece = fromSquare === undefined ? undefined : position.board.get(fromSquare);
+    if (piece?.role === 'king' && fromSquare !== undefined && toSquare !== undefined && Math.abs((toSquare % 8) - (fromSquare % 8)) === 2) {
+      const side = toSquare < fromSquare ? 'a' : 'h';
+      const rookSquare = position.castles.rook[position.turn][side];
+      if (rookSquare !== undefined) to = makeSquare(rookSquare);
+    }
     if (piece?.role === 'pawn' && (to.endsWith('8') || to.endsWith('1'))) {
       setPromotionRequest({ from, to });
       setBoardRevision((revision) => revision + 1);
@@ -541,6 +570,7 @@ export default function AnalysisBoardView({
               destinations={destinations}
               bestMoves={engineEnabled ? engineArrows : []}
               positionKey={boardRevision}
+              annotation={moveAnnotation}
               autoCastle
               movable
               onMove={handleBoardMove}
@@ -604,7 +634,15 @@ export default function AnalysisBoardView({
               const inputId = `pgn-header-${name}`;
               return <div key={name}>
                 <dt><label htmlFor={inputId}>{label}</label></dt>
-                <dd><input
+                <dd>{name === 'Result' ? <select
+                  id={inputId}
+                  value={activeTree.headers.Result || '*'}
+                  aria-label={`${label} PGN header`}
+                  onChange={(event) => updateHeader(name, event.target.value)}
+                >
+                  {activeTree.headers.Result && !['1-0', '0-1', '1/2-1/2', '*'].includes(activeTree.headers.Result) && <option value={activeTree.headers.Result}>{activeTree.headers.Result}</option>}
+                  {['1-0', '0-1', '1/2-1/2', '*'].map((result) => <option value={result} key={result}>{result}</option>)}
+                </select> : <input
                   id={inputId}
                   defaultValue={activeTree.headers[name] || ''}
                   aria-label={`${label} PGN header`}
@@ -614,7 +652,7 @@ export default function AnalysisBoardView({
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') event.currentTarget.blur();
                   }}
-                /></dd>
+                />}</dd>
               </div>;
             })}</dl>
           </section>
