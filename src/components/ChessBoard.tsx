@@ -43,6 +43,12 @@ export default function ChessBoard({
     if (!elementRef.current) return;
     const element = elementRef.current;
     boardRef.current = Chessground(element, { coordinates: true });
+    boardRef.current.state.drawable.brushes.darkGreen = {
+      key: 'dg',
+      color: '#105f16',
+      opacity: 0.28,
+      lineWidth: 15,
+    };
     const handleClick = (event: MouseEvent) => {
       const square = boardRef.current?.getKeyAtDomPos([event.clientX, event.clientY]);
       if (square) onSquareClickRef.current?.(square);

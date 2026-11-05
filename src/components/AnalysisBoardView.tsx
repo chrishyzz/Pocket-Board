@@ -188,7 +188,8 @@ export default function AnalysisBoardView({
     return [{
       orig: makeSquare(move.from),
       dest: makeSquare(move.to),
-      brush: result.line === 1 ? 'green' : result.line === 2 ? 'blue' : 'yellow',
+      brush: result.line === 1 ? 'green' : result.line === 2 ? 'paleGreen' : 'darkGreen',
+      ...(result.line === 1 ? { modifiers: { lineWidth: 15 } } : {}),
     }];
   }), [engineResults]);
 
