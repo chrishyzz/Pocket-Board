@@ -33,6 +33,7 @@ interface AnalysisBoardViewProps {
   onBack: () => void;
   onOpenGames?: () => void;
   onSetupPosition?: (fen: string) => void;
+  onChoosePositionForSparring?: (fen: string) => void;
   onGameChange?: (game: StoredGame) => void;
   onPersist?: (game: StoredGame) => Promise<void>;
   navigationLabel?: string;
@@ -126,6 +127,7 @@ export default function AnalysisBoardView({
   onBack,
   onOpenGames = onBack,
   onSetupPosition,
+  onChoosePositionForSparring,
   onGameChange,
   onPersist,
   navigationLabel = 'Games',
@@ -547,6 +549,7 @@ export default function AnalysisBoardView({
             <button className="analysis-toolbar-button study-delete-button" onClick={studyWorkspace.onDeleteStudy}>Delete study</button>
           </>}
           <button className="analysis-toolbar-button" onClick={() => onSetupPosition?.(activeNode.fen)}>Set up position</button>
+          {onChoosePositionForSparring && <button className="analysis-toolbar-button" onClick={() => onChoosePositionForSparring(activeNode.fen)}>Choose this position for Sparring</button>}
           <button className="analysis-toolbar-button reset-analysis" onClick={resetToStart}>Reset</button>
           {!studyWorkspace && <button className="analysis-toolbar-button add-to-study-button" onClick={() => void openStudyPicker()}>Add to study</button>}
           <button className="secondary-button analysis-export" onClick={exportPgn}>Export PGN <span>↓</span></button>

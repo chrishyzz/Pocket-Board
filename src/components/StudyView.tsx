@@ -76,7 +76,11 @@ function resultMark(result: string) {
   return result === '1-0' ? '1' : result === '0-1' ? '0' : '½';
 }
 
-export default function StudyView() {
+interface StudyViewProps {
+  onChooseSparringPosition?: (fen: string, title: string) => void;
+}
+
+export default function StudyView({ onChooseSparringPosition }: StudyViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const databaseFileRef = useRef<HTMLInputElement>(null);
   const pgnRef = useRef<HTMLTextAreaElement>(null);
@@ -392,6 +396,9 @@ export default function StudyView() {
         <AnalysisBoardView
           game={gameFromChapter(activeChapter)}
           gameSessionKey={`${selectedStudy.id}-${activeChapter.id}`}
+          onChoosePositionForSparring={onChooseSparringPosition
+            ? (fen) => onChooseSparringPosition(fen, `${selectedStudy.title} · ${activeChapter.title || activeChapter.event || 'Chapter'}`)
+            : undefined}
           onBack={() => { setSelectedStudy(null); setActiveChapterId(null); setError(''); setMessage(''); }}
           onOpenGames={() => { setSelectedStudy(null); setActiveChapterId(null); setError(''); setMessage(''); }}
           onPersist={persistChapter}
@@ -453,6 +460,7 @@ export default function StudyView() {
         <button className={libraryView === 'studies' ? 'active' : ''} aria-pressed={libraryView === 'studies'} onClick={() => { setLibraryView('studies'); setSelectedDatabaseId(null); }}>Studies <span>{studies.length}</span></button>
         <button className={libraryView === 'databases' ? 'active' : ''} aria-pressed={libraryView === 'databases'} onClick={() => { setLibraryView('databases'); setSelectedDatabaseId(null); }}>Databases <span>{pgnDatabases.length}</span></button>
       </div>
+      {onChooseSparringPosition && <p className="muted-copy">Choose a study, navigate to the position you want, then select “Choose this position for Sparring” on the board.</p>}
 
       {libraryView === 'studies' ? <>
         <section className="import-section study-import-section" aria-label="Import games into a study">

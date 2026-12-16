@@ -43,9 +43,13 @@ function makeStartingGame(initialPosition?: InitialAnalysisPosition | null): Sto
 
 interface AnalysisViewProps {
   initialPosition?: InitialAnalysisPosition | null;
+  mode: 'analysis' | 'sparring';
+  onModeChange: (mode: 'analysis' | 'sparring') => void;
+  studyPosition: { fen: string; title: string } | null;
+  onChooseFromStudies: () => void;
 }
 
-function AnalysisWorkspace({ initialPosition }: AnalysisViewProps) {
+function AnalysisWorkspace({ initialPosition }: Pick<AnalysisViewProps, 'initialPosition'>) {
   const [games, setGames] = useState<StoredGame[]>([]);
   const [selectedGame, setSelectedGame] = useState<StoredGame>(() => makeStartingGame(initialPosition));
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -118,17 +122,16 @@ function AnalysisWorkspace({ initialPosition }: AnalysisViewProps) {
   />;
 }
 
-export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
-  const [mode, setMode] = useState<'analysis' | 'sparring'>('analysis');
+export default function AnalysisView({ initialPosition, mode, onModeChange, studyPosition, onChooseFromStudies }: AnalysisViewProps) {
   return (
     <>
       <nav className="analysis-mode-tabs" aria-label="Analysis tools">
-        <button type="button" className={mode === 'analysis' ? 'active' : ''} aria-pressed={mode === 'analysis'} onClick={() => setMode('analysis')}>Analysis</button>
-        <button type="button" className={mode === 'sparring' ? 'active' : ''} aria-pressed={mode === 'sparring'} onClick={() => setMode('sparring')}>Sparring</button>
+        <button type="button" className={mode === 'analysis' ? 'active' : ''} aria-pressed={mode === 'analysis'} onClick={() => onModeChange('analysis')}>Analysis</button>
+        <button type="button" className={mode === 'sparring' ? 'active' : ''} aria-pressed={mode === 'sparring'} onClick={() => onModeChange('sparring')}>Sparring</button>
       </nav>
       {mode === 'analysis'
         ? <AnalysisWorkspace initialPosition={initialPosition} />
-        : <Suspense fallback={<main className="screen"><p className="muted-copy">Loading Sparring…</p></main>}><SparringView /></Suspense>}
+        : <Suspense fallback={<main className="screen"><p className="muted-copy">Loading Sparring…</p></main>}><SparringView studyPosition={studyPosition} onChooseFromStudies={onChooseFromStudies} /></Suspense>}
     </>
   );
 }
