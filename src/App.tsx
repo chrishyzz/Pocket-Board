@@ -22,7 +22,7 @@ export default function App() {
   const [puzzles, setPuzzles] = useState<PuzzleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const showPuzzleView = tab === 'puzzles' || (tab === 'analysis' && analysisPosition !== null);
+  const showPuzzleView = tab === 'puzzles';
   const tabLabels: Record<AppTab, string> = { puzzles: 'Puzzles', study: 'Study', analysis: 'Analysis' };
 
   function navigateToTab(nextTab: AppTab) {
