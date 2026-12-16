@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
@@ -11,16 +11,22 @@ import { VitePWA } from 'vite-plugin-pwa';
 const stockfishFiles = ['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm'];
 const require = createRequire(`${process.cwd()}/vite.config.ts`);
 const stockfishDirectory = join(dirname(require.resolve('stockfish')), 'bin');
+const maiaModelPath = join(process.cwd(), 'node_modules/maia3-js/models/maia3_5m.onnx');
 
-function stockfishAssets(): Plugin {
+function localEngineAssets(): Plugin {
   return {
-    name: 'stockfish-lite-assets',
+    name: 'local-chess-engine-assets',
     configureServer(server) {
-      server.middlewares.use('/engine', (request, response, next) => {
+      server.middlewares.use((request, response, next) => {
         const fileName = basename(new URL(request.url || '/', 'http://localhost').pathname);
-        if (!stockfishFiles.includes(fileName)) return next();
-        response.setHeader('Content-Type', fileName.endsWith('.wasm') ? 'application/wasm' : 'text/javascript');
-        createReadStream(join(stockfishDirectory, fileName)).on('error', next).pipe(response);
+        const path = stockfishFiles.includes(fileName)
+          ? join(stockfishDirectory, fileName)
+          : fileName === 'maia3_5m.onnx'
+            ? maiaModelPath
+            : undefined;
+        if (!path || !new URL(request.url || '/', 'http://localhost').pathname.startsWith('/engine/') && !new URL(request.url || '/', 'http://localhost').pathname.startsWith('/models/')) return next();
+        response.setHeader('Content-Type', fileName.endsWith('.wasm') ? 'application/wasm' : fileName.endsWith('.onnx') ? 'application/octet-stream' : 'text/javascript');
+        createReadStream(path).on('error', next).pipe(response);
       });
     },
     async generateBundle() {
@@ -31,6 +37,12 @@ function stockfishAssets(): Plugin {
           source: await readFile(join(stockfishDirectory, fileName)),
         });
       }
+      if (!existsSync(maiaModelPath)) throw new Error('Maia3 5m model is missing from node_modules.');
+      this.emitFile({
+        type: 'asset',
+        fileName: 'models/maia3_5m.onnx',
+        source: await readFile(maiaModelPath),
+      });
     },
   };
 }
@@ -39,7 +51,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    stockfishAssets(),
+    localEngineAssets(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
@@ -57,9 +69,14 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,csv,html,json,svg,wasm,woff2,png,webp,webmanifest}'],
-        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,csv,html,json,svg,wasm,mjs,onnx,woff2,png,webp,webmanifest}'],
+        maximumFileSizeToCacheInBytes: 32 * 1024 * 1024,
       },
     }),
   ],
+  resolve: {
+    alias: [
+      { find: /^onnxruntime-web$/, replacement: 'onnxruntime-web/wasm' },
+    ],
+  },
 });

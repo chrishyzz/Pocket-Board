@@ -18,6 +18,7 @@ export default function App() {
   const [puzzles, setPuzzles] = useState<PuzzleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const showPuzzleView = tab === 'puzzles' || (tab === 'analysis' && analysisPosition !== null);
 
   useEffect(() => {
     void navigator.storage?.persist?.();
@@ -30,8 +31,8 @@ export default function App() {
   return (
     <div className={`app-shell${tab !== 'puzzles' ? ' analysis-app-shell' : ''}`}>
       <div className="topline"><span className="brand-mark">PB</span><span>POCKET BOARD</span><span className="offline-indicator"><i /> OFFLINE</span></div>
-      {tab === 'puzzles' ? (
-        loading ? <main className="screen catalog-loading"><p className="eyebrow">LOCAL PUZZLE LIBRARY</p><h1>Puzzles</h1><p>Preparing positions on this device…</p></main>
+      <div hidden={!showPuzzleView}>
+        {loading ? <main className="screen catalog-loading"><p className="eyebrow">LOCAL PUZZLE LIBRARY</p><h1>Puzzles</h1><p>Preparing positions on this device…</p></main>
           : loadError ? <main className="screen catalog-loading"><p className="eyebrow">LOCAL PUZZLE LIBRARY</p><h1>Puzzles</h1><p className="error-message" role="alert">{loadError}</p></main>
             : <PuzzlesView
               puzzles={puzzles}
@@ -41,8 +42,19 @@ export default function App() {
                 setAnalysisPosition({ fen: puzzle.fen, title: `Puzzle ${puzzle.id}` });
                 setTab('analysis');
               }}
-            />
-      ) : tab === 'study' ? <StudyView /> : <AnalysisView initialPosition={analysisPosition} />}
+            />}
+      </div>
+      {tab === 'study' ? <StudyView /> : tab === 'analysis' && <>
+        {analysisPosition && <button
+          type="button"
+          className="back-link puzzle-analysis-return"
+          onClick={() => {
+            setAnalysisPosition(null);
+            setTab('puzzles');
+          }}
+        >‹ Back to puzzle</button>}
+        <AnalysisView initialPosition={analysisPosition} />
+      </>}
       <BottomTabs active={tab} onChange={(nextTab) => {
         if (nextTab !== 'analysis') setAnalysisPosition(null);
         setTab(nextTab);

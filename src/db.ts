@@ -27,6 +27,14 @@ export interface StudyRecord {
   chapters: StudyChapter[];
 }
 
+export interface SparringPosition {
+  id?: number;
+  title: string;
+  fen: string;
+  pgn: string;
+  importedAt: number;
+}
+
 export interface PgnDatabase {
   id?: number;
   name: string;
@@ -140,6 +148,7 @@ class PocketBoardDatabase extends Dexie {
   studySettings!: EntityTable<PuzzleStudySettings, 'id'>;
   puzzleCatalogMetadata!: EntityTable<PuzzleCatalogMetadata, 'id'>;
   studies!: EntityTable<StudyRecord, 'id'>;
+  sparringPositions!: EntityTable<SparringPosition, 'id'>;
   pgnDatabases!: EntityTable<PgnDatabase, 'id'>;
   pgnDatabaseGames!: EntityTable<PgnDatabaseGame, 'id'>;
   pgnDatabaseGameContent!: EntityTable<PgnDatabaseGameContent, 'id'>;
@@ -191,6 +200,20 @@ class PocketBoardDatabase extends Dexie {
       studySettings: '&id',
       puzzleCatalogMetadata: '&id',
       studies: '++id, title, createdAt, updatedAt, *tags',
+      pgnDatabases: '++id, name, importedAt',
+      pgnDatabaseGames: '++id, databaseId, white, black, result, event, date, opening, eco',
+      pgnDatabaseGameContent: '&id',
+    });
+    this.version(7).stores({
+      games: '++id, white, black, event, date, importedAt',
+      puzzles: '&id, rating, *themes, *openingTags',
+      attempts: '++id, puzzleId, date, mode, setId, cycle',
+      woodpeckerSets: '++id, name, createdAt',
+      reviewCards: '&puzzleId, dueAt',
+      studySettings: '&id',
+      puzzleCatalogMetadata: '&id',
+      studies: '++id, title, createdAt, updatedAt, *tags',
+      sparringPositions: '++id, importedAt, title',
       pgnDatabases: '++id, name, importedAt',
       pgnDatabaseGames: '++id, databaseId, white, black, result, event, date, opening, eco',
       pgnDatabaseGameContent: '&id',

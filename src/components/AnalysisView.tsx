@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { INITIAL_FEN } from 'chessops/fen';
 import { db, type StoredGame } from '../db';
 import { splitPgnGames } from '../pgn';
@@ -6,6 +6,8 @@ import AnalysisBoardView from './AnalysisBoardView';
 import FreeBoardView from './FreeBoardView';
 import GamesView from './GamesView';
 import SettingsPanel from './SettingsPanel';
+
+const SparringView = lazy(() => import('./SparringView'));
 
 interface InitialAnalysisPosition {
   fen: string;
@@ -43,7 +45,7 @@ interface AnalysisViewProps {
   initialPosition?: InitialAnalysisPosition | null;
 }
 
-export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
+function AnalysisWorkspace({ initialPosition }: AnalysisViewProps) {
   const [games, setGames] = useState<StoredGame[]>([]);
   const [selectedGame, setSelectedGame] = useState<StoredGame>(() => makeStartingGame(initialPosition));
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -114,4 +116,19 @@ export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
     onSetupPosition={(fen) => { setSetupFen(fen); setSetupOpen(true); }}
     onGameChange={setSelectedGame}
   />;
+}
+
+export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
+  const [mode, setMode] = useState<'analysis' | 'sparring'>('analysis');
+  return (
+    <>
+      <nav className="analysis-mode-tabs" aria-label="Analysis tools">
+        <button type="button" className={mode === 'analysis' ? 'active' : ''} aria-pressed={mode === 'analysis'} onClick={() => setMode('analysis')}>Analysis</button>
+        <button type="button" className={mode === 'sparring' ? 'active' : ''} aria-pressed={mode === 'sparring'} onClick={() => setMode('sparring')}>Sparring</button>
+      </nav>
+      {mode === 'analysis'
+        ? <AnalysisWorkspace initialPosition={initialPosition} />
+        : <Suspense fallback={<main className="screen"><p className="muted-copy">Loading Sparring…</p></main>}><SparringView /></Suspense>}
+    </>
+  );
 }
