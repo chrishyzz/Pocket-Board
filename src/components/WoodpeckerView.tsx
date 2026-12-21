@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { db, type PuzzleAttempt, type PuzzleRecord, type WoodpeckerSet } from '../db';
+import HoldButton from './HoldButton';
 import NewSetForm, { type NewSetRequest } from './NewSetForm';
 import PuzzleSolver from './PuzzleSolver';
+import type { PuzzleMode } from './PuzzlesView';
+import { ActionSheet, NameSheet, type SheetAction } from './Sheet';
 
 interface WoodpeckerViewProps {
   puzzles: PuzzleRecord[];
+  mode: PuzzleMode;
+  /** Changes when the person asks to return to the first screen. */
+  homeSignal: number;
+  onModeChange: (mode: PuzzleMode) => void;
   onViewInAnalysis: (puzzle: PuzzleRecord) => void;
 }
 
@@ -33,8 +40,8 @@ function shuffled<T>(items: T[]) {
   return copy;
 }
 
-export default function WoodpeckerView({ puzzles, onViewInAnalysis }: WoodpeckerViewProps) {
-  const [page, setPage] = useState<WoodpeckerPage>('home');
+export default function WoodpeckerView({ puzzles, mode, homeSignal, onModeChange, onViewInAnalysis }: WoodpeckerViewProps) {
+  const [page, setPageState] = useState<WoodpeckerPage>('home');
   const [sets, setSets] = useState<WoodpeckerSet[]>([]);
   const [activeSet, setActiveSet] = useState<WoodpeckerSet | null>(null);
   const [activePuzzle, setActivePuzzle] = useState<PuzzleRecord | null>(null);
@@ -42,9 +49,14 @@ export default function WoodpeckerView({ puzzles, onViewInAnalysis }: Woodpecker
   const [notice, setNotice] = useState('');
   const [solverKey, setSolverKey] = useState(0);
   const [clockNow, setClockNow] = useState(Date.now());
-  const [editingSetId, setEditingSetId] = useState<number | null>(null);
-  const [editingSetName, setEditingSetName] = useState('');
+  const [heldSet, setHeldSet] = useState<WoodpeckerSet | null>(null);
+  const [renamingSet, setRenamingSet] = useState<WoodpeckerSet | null>(null);
   const activeSetRef = useRef<WoodpeckerSet | null>(null);
+
+  function setPage(next: WoodpeckerPage) {
+    setPageState(next);
+    onModeChange(next === 'home' ? 'home' : 'woodpecker');
+  }
 
   function updateActiveSet(next: WoodpeckerSet | null) {
     activeSetRef.current = next;
@@ -88,6 +100,10 @@ export default function WoodpeckerView({ puzzles, onViewInAnalysis }: Woodpecker
   useEffect(() => {
     void refreshSets();
   }, []);
+
+  useEffect(() => {
+    if (homeSignal && page !== 'home') void returnToSets();
+  }, [homeSignal]);
 
   useEffect(() => {
     if (page !== 'run') return;
@@ -143,18 +159,28 @@ export default function WoodpeckerView({ puzzles, onViewInAnalysis }: Woodpecker
 
   async function deleteSet(set: WoodpeckerSet) {
     if (set.id === undefined || !window.confirm(`Delete “${set.name}”?`)) return;
+    // The timer saves the open set when it stops, which would bring a deleted one back.
+    if (activeSetRef.current?.id === set.id) {
+      updateActiveSet(null);
+      setActivePuzzle(null);
+      setPage('home');
+    }
     await db.woodpeckerSets.delete(set.id);
     await refreshSets();
   }
 
-  async function saveSetName(set: WoodpeckerSet) {
-    const name = editingSetName.trim();
-    if (set.id === undefined || !name) return;
-    const updated = { ...set, name };
-    await db.woodpeckerSets.put(updated);
-    setSets((previous) => previous.map((item) => item.id === set.id ? updated : item));
-    if (activeSetRef.current?.id === set.id) updateActiveSet(updated);
-    setEditingSetId(null);
+  async function saveSetName(set: WoodpeckerSet, name: string) {
+    if (set.id === undefined) return;
+    await db.woodpeckerSets.update(set.id, { name });
+    if (activeSetRef.current?.id === set.id) updateActiveSet({ ...activeSetRef.current!, name });
+    await refreshSets();
+  }
+
+  function setActions(set: WoodpeckerSet): SheetAction[] {
+    return [
+      { label: 'Rename', onSelect: () => setRenamingSet(set) },
+      { label: 'Delete', danger: true, onSelect: () => void deleteSet(set) },
+    ];
   }
 
   async function recordMistake() {
@@ -200,10 +226,10 @@ export default function WoodpeckerView({ puzzles, onViewInAnalysis }: Woodpecker
           completedAt: new Date().toISOString(),
         }],
       };
-      setNotice(`Cycle ${activeSet.cycle} complete in ${bestCycleTime({ ...activeSet, cycles: [...activeSet.cycles, { number: activeSet.cycle, durationMs, mistakesByPuzzle: activeSet.cycleMistakes, completedAt: new Date().toISOString() }] })}. The set is ready to repeat.`);
+      setNotice(`Round ${activeSet.cycle} finished in ${bestCycleTime({ ...activeSet, cycles: [...activeSet.cycles, { number: activeSet.cycle, durationMs, mistakesByPuzzle: activeSet.cycleMistakes, completedAt: new Date().toISOString() }] })}.`);
     } else {
       updated = { ...activeSet, currentIndex: nextIndex };
-      setNotice('Puzzle solved. Continue to the next position in your set.');
+      setNotice('');
     }
     await db.woodpeckerSets.put(updated);
     updateActiveSet(updated);
@@ -240,60 +266,71 @@ export default function WoodpeckerView({ puzzles, onViewInAnalysis }: Woodpecker
     setPage('home');
   }
 
-  if (page === 'new') {
+  const renameSheet = renamingSet && <NameSheet title="Rename set" value={renamingSet.name} onSave={(name) => void saveSetName(renamingSet, name)} onClose={() => setRenamingSet(null)} />;
+
+  if (mode === 'woodpecker' && page === 'new') {
     return <NewSetForm puzzles={puzzles} onCancel={() => setPage('home')} onCreate={createSet} />;
   }
 
-  if (page === 'run' && activeSet && activePuzzle) {
-    const progress = `CYCLE ${activeSet.cycles.length + (puzzleComplete && activeSet.currentIndex === 0 ? 0 : 1)} · ${puzzleComplete && activeSet.currentIndex === 0 ? activeSet.puzzleIds.length : activeSet.currentIndex} / ${activeSet.puzzleIds.length} SOLVED`;
+  if (mode === 'woodpecker' && page === 'run' && activeSet && activePuzzle) {
+    const total = activeSet.puzzleIds.length;
+    const roundFinished = puzzleComplete && activeSet.currentIndex === 0;
+    const elapsed = formatElapsedTime((activeSet.cycleElapsedMs || 0) + (activeSet.cycleStartedAt ? Math.max(0, clockNow - activeSet.cycleStartedAt) : 0));
     return (
-      <div className="woodpecker-run">
-        <div className="woodpecker-run-heading">
-          <button className="back-link" onClick={() => void returnToSets()}>‹ Sets</button>
-          <h2>{activeSet.name}</h2>
-          <div className="woodpecker-run-stats"><span>Cycle <strong>{activeSet.cycle}</strong></span><span>Elapsed <strong>{formatElapsedTime((activeSet.cycleElapsedMs || 0) + (activeSet.cycleStartedAt ? Math.max(0, clockNow - activeSet.cycleStartedAt) : 0))}</strong></span><span>Best <strong>{bestCycleTime(activeSet)}</strong></span></div>
-        </div>
-        {notice && <p className="puzzle-notice" role="status">{notice}</p>}
+      <>
         <PuzzleSolver
           key={solverKey}
           puzzle={activePuzzle}
-          progress={progress}
-          nextLabel={activeSet.currentIndex === 0 && activeSet.cycles.length > 0 ? 'Start next cycle' : 'Next in set'}
+          backLabel="Puzzles"
+          onBack={() => void returnToSets()}
+          progress={`${roundFinished ? total : activeSet.currentIndex + (puzzleComplete ? 0 : 1)} of ${total}`}
+          note={notice}
+          menuActions={setActions(activeSet).map((action) => ({ ...action, label: `${action.label} this set` }))}
+          menuNote={`${activeSet.name}, round ${activeSet.cycle}. ${elapsed} so far${activeSet.cycles.length ? `, best ${bestCycleTime(activeSet)}` : ''}.`}
+          nextLabel={roundFinished ? 'Start next round' : 'Next puzzle'}
+          canContinue={puzzleComplete}
           onSolved={(result) => void recordSolved(result)}
           onMistake={() => void recordMistake()}
           onNext={() => void continueSet()}
           onViewInAnalysis={(fen) => onViewInAnalysis({ ...activePuzzle, fen })}
         />
-      </div>
+        {renameSheet}
+      </>
     );
+  }
+  if (mode !== 'home') return null;
+
+  function progressText(set: WoodpeckerSet) {
+    const finished = set.cycles.length;
+    if (!set.currentIndex && finished) return `Finished ${finished === 1 ? 'once' : `${finished} times`}, best ${bestCycleTime(set)}`;
+    if (!set.currentIndex) return `${set.puzzleIds.length} puzzles, not started`;
+    return `${set.currentIndex} of ${set.puzzleIds.length}, round ${set.cycle}${finished ? `, best ${bestCycleTime(set)}` : ''}`;
   }
 
   return (
-    <section className="woodpecker-home">
-      <div className="puzzle-filter-heading"><div><h2>Woodpecker</h2></div></div>
-      {notice && <p className="puzzle-notice" role="status">{notice}</p>}
-      <button className="primary-button woodpecker-choice" onClick={() => setPage('new')}><span><strong>New Set</strong><small>Choose the positions you want to repeat.</small></span><b>+</b></button>
-      <div className="woodpecker-existing-sets">
-        <div className="puzzle-filter-heading"><div><h2>Your sets</h2></div></div>
-        {sets.length ? (
-          <ul className="woodpecker-set-list">
-            {sets.map((set) => (
-              <li className="woodpecker-set-row" key={set.id}>
-                <button className="woodpecker-set-open" onClick={() => void openSet(set)}>
-                  <span className="woodpecker-set-main"><strong>{set.name}</strong><small>{set.currentIndex} / {set.puzzleIds.length} this cycle · {set.cycles.length} {set.cycles.length === 1 ? 'cycle' : 'cycles'} complete</small></span>
-                  <span className="woodpecker-best">{bestCycleTime(set)}<small>best</small></span>
-                </button>
-                {editingSetId === set.id ? <form className="woodpecker-set-rename" onSubmit={(event) => { event.preventDefault(); void saveSetName(set); }}>
-                  <input aria-label="Woodpecker set name" value={editingSetName} onChange={(event) => setEditingSetName(event.target.value)} autoFocus />
-                  <button type="submit" disabled={!editingSetName.trim()}>Save</button>
-                  <button type="button" onClick={() => setEditingSetId(null)}>Cancel</button>
-                </form> : <button className="woodpecker-set-edit" onClick={() => { setEditingSetId(set.id ?? null); setEditingSetName(set.name); }}>Edit name</button>}
-                <button className="delete-button" onClick={() => void deleteSet(set)} aria-label={`Delete ${set.name}`}>×</button>
-              </li>
-            ))}
-          </ul>
-        ) : <div className="puzzle-start-state"><p>No sets yet. Create a set to start a repeating practice cycle.</p></div>}
+    <section className="list-section" aria-label="Woodpecker sets">
+      <div className="section-row">
+        <h2>Woodpecker sets</h2>
+        <button type="button" className="text-button" onClick={() => setPage('new')}>New set</button>
       </div>
+      {notice && <p className="note" role="status">{notice}</p>}
+      {sets.length ? <>
+        <ul className="row-list">
+          {sets.map((set) => <li key={set.id}>
+            <HoldButton className="row-button" onClick={() => void openSet(set)} onHold={() => setHeldSet(set)}>
+              <span className="row-copy">
+                <strong>{set.name}</strong>
+                <small>{progressText(set)}</small>
+                {set.currentIndex > 0 && <span className="progress-bar" aria-hidden="true"><i style={{ width: `${set.currentIndex / set.puzzleIds.length * 100}%` }} /></span>}
+              </span>
+              <span className="row-chevron" aria-hidden="true">›</span>
+            </HoldButton>
+          </li>)}
+        </ul>
+        <p className="note">Hold a set to rename or delete it.</p>
+      </> : <p className="note">The same puzzles, over and over, faster each time.</p>}
+      {heldSet && <ActionSheet title={heldSet.name} actions={setActions(heldSet)} onClose={() => setHeldSet(null)} />}
+      {renameSheet}
     </section>
   );
 }

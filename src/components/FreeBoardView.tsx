@@ -19,12 +19,13 @@ const glyphs: Record<Color, Record<Role, string>> = {
 };
 
 interface FreeBoardViewProps {
+  backLabel: string;
   onCancel: () => void;
   onAnalyze: (game: StoredGame) => void;
   initialFen?: string;
 }
 
-export default function FreeBoardView({ onCancel, onAnalyze, initialFen = INITIAL_FEN }: FreeBoardViewProps) {
+export default function FreeBoardView({ backLabel, onCancel, onAnalyze, initialFen = INITIAL_FEN }: FreeBoardViewProps) {
   const [initialPosition] = useState(() => {
     const setup = parseFen(initialFen).unwrap();
     const normalized = makeFen(setup);
@@ -140,12 +141,9 @@ export default function FreeBoardView({ onCancel, onAnalyze, initialFen = INITIA
   }
 
   return (
-    <main className="screen free-board-screen">
-      <div className="analysis-board-toolbar">
-        <button className="back-link" onClick={onCancel}>‹ Analysis</button>
-        <button className="primary-button free-board-analyse" onClick={analyzePosition}>Analyse <span>›</span></button>
-      </div>
-      <header className="analysis-game-heading"><p className="eyebrow">ANALYSIS</p><h1>Free board</h1></header>
+    <main className="screen stack free-board-screen">
+      <button type="button" className="back-link" onClick={onCancel}>‹ {backLabel}</button>
+      <h1>Set up a position</h1>
       <ChessBoard fen={fen} turnColor={sideToMove} orientation="white" movable={false} onSquareClick={handleSquareClick} />
       <section className="free-board-editor">
         <div className="editor-row">
@@ -175,6 +173,7 @@ export default function FreeBoardView({ onCancel, onAnalyze, initialFen = INITIA
         </div>
         {copyStatus && <p className="success-message" role="status">{copyStatus}</p>}
         {error && <p className="error-message" role="alert">{error}</p>}
+        <button type="button" className="primary-button wide" onClick={analyzePosition}>Open on a board</button>
         <div className="position-reset-actions">
           <button className="quiet-button" onClick={() => reset(EMPTY_FEN)}>Clear</button>
           <button className="quiet-button" onClick={() => reset(INITIAL_FEN)}>Start position</button>

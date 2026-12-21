@@ -54,25 +54,15 @@ export default function SettingsPanel({ games, onClose, onRestored }: SettingsPa
   }
 
   return (
-    <main className="screen settings-screen">
-      <button className="back-link" onClick={onClose}>‹ Games</button>
-      <header className="screen-heading settings-heading">
-        <div><p className="eyebrow">ON THIS DEVICE</p><h1>Settings</h1></div>
-      </header>
-      <section className="settings-group">
-        <p className="eyebrow">BACKUP</p>
-        <h2>Your games, your device</h2>
-        <p>Export a JSON copy of your games and puzzle review history, or restore it on this device.</p>
-        <button className="primary-button settings-action" onClick={() => void exportBackup()}>Export all data <span>↓</span></button>
-        <input ref={inputRef} type="file" accept=".json,application/json" hidden onChange={(event) => void importBackup(event.target.files?.[0])} />
-        <button className="secondary-button settings-action" onClick={() => inputRef.current?.click()}>Import backup <span>↑</span></button>
-        {message && <p className={error ? 'error-message' : 'success-message'} role="status">{message}</p>}
-      </section>
-      <section className="settings-group storage-note">
-        <p className="eyebrow">STORAGE</p>
-        <p>Your library is stored locally in this browser. Pocket Board makes no account or server connection.</p>
-      </section>
-      <p className="version-note">Pocket Board · Phase 1</p>
+    <main className="screen stack">
+      <button type="button" className="back-link" onClick={onClose}>‹ Library</button>
+      <h1>Back up</h1>
+      <p className="lead">Saves your single games and puzzle reviews to a file, or brings them back from one. Studies aren’t included. Export those from the Library.</p>
+      <button type="button" className="primary-button wide" onClick={() => void exportBackup()}>Save a backup</button>
+      <input ref={inputRef} type="file" accept=".json,application/json" hidden onChange={(event) => void importBackup(event.target.files?.[0])} />
+      <button type="button" className="secondary-button wide" onClick={() => inputRef.current?.click()}>Restore a backup</button>
+      {message && <p className={error ? 'error-message' : 'success-message'} role="status">{message}</p>}
+      <p className="note">Everything is kept on this device. Pocket Board has no account and sends nothing to a server.</p>
     </main>
   );
 }
@@ -141,7 +131,8 @@ function restoreStudySettings(value: unknown): PuzzleStudySettings {
     || typeof settings.newCountDate !== 'string'
     || typeof settings.newCount !== 'number'
     || (settings.puzzleRatingMaximum !== undefined
-      && (typeof settings.puzzleRatingMaximum !== 'number' || !Number.isFinite(settings.puzzleRatingMaximum) || settings.puzzleRatingMaximum < 0))) {
+      && (typeof settings.puzzleRatingMaximum !== 'number' || !Number.isFinite(settings.puzzleRatingMaximum) || settings.puzzleRatingMaximum < 0))
+    || (settings.puzzleRating !== undefined && (typeof settings.puzzleRating !== 'number' || !Number.isFinite(settings.puzzleRating)))) {
     throw new Error('Backup contains invalid puzzle study settings.');
   }
   return settings as unknown as PuzzleStudySettings;

@@ -1,27 +1,31 @@
+import { useEffect, useState } from 'react';
 import type { PuzzleRecord } from '../db';
 import PuzzleSolveView from './PuzzleSolveView';
 import WoodpeckerView from './WoodpeckerView';
 
-export type PuzzleSection = 'solve' | 'woodpecker';
+export type PuzzleMode = 'home' | 'solve' | 'woodpecker';
 
 interface PuzzlesViewProps {
   puzzles: PuzzleRecord[];
-  section: PuzzleSection;
-  onSectionChange: (section: PuzzleSection) => void;
+  active: boolean;
+  /** Changes when the person asks to return to the first screen. */
+  homeSignal: number;
   onViewInAnalysis: (puzzle: PuzzleRecord) => void;
 }
 
-export default function PuzzlesView({ puzzles, section, onSectionChange, onViewInAnalysis }: PuzzlesViewProps) {
+/** The first screen is shared: Solve at the top and the Woodpecker sets under it. */
+export default function PuzzlesView({ puzzles, active, homeSignal, onViewInAnalysis }: PuzzlesViewProps) {
+  const [mode, setMode] = useState<PuzzleMode>('home');
+  const home = mode === 'home';
+
+  useEffect(() => { if (homeSignal) setMode('home'); }, [homeSignal]);
+  useEffect(() => { if (active) window.scrollTo(0, 0); }, [mode]);
+
   return (
-    <main className="screen puzzles-screen">
-      <header className="screen-heading puzzle-heading">
-        <div><p className="eyebrow">TACTICAL PRACTICE</p><h1>Puzzles</h1></div>
-      </header>
-      <div className="puzzle-segmented" role="tablist" aria-label="Puzzle practice mode">
-        <button role="tab" aria-selected={section === 'solve'} className={section === 'solve' ? 'active' : ''} onClick={() => onSectionChange('solve')}>Solve</button>
-        <button role="tab" aria-selected={section === 'woodpecker'} className={section === 'woodpecker' ? 'active' : ''} onClick={() => onSectionChange('woodpecker')}>Woodpecker</button>
-      </div>
-      {section === 'solve' ? <PuzzleSolveView puzzles={puzzles} onViewInAnalysis={onViewInAnalysis} /> : <WoodpeckerView puzzles={puzzles} onViewInAnalysis={onViewInAnalysis} />}
-    </main>
+    <div className={home ? 'screen stack' : undefined} role={home ? 'main' : undefined}>
+      {home && <h1>Puzzles</h1>}
+      <PuzzleSolveView puzzles={puzzles} mode={mode} active={active} onModeChange={setMode} onViewInAnalysis={onViewInAnalysis} />
+      <WoodpeckerView puzzles={puzzles} mode={mode} homeSignal={homeSignal} onModeChange={setMode} onViewInAnalysis={onViewInAnalysis} />
+    </div>
   );
 }

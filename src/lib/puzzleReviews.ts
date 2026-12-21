@@ -1,6 +1,6 @@
 import { DefaultScheduler, Rating, type DefaultSchedulerCard, type DefaultSchedulerRevlog } from 'ts-fsrs';
 import { db, type PuzzleReviewCard, type PuzzleReviewHistoryEntry, type PuzzleStudySettings } from '../db';
-import { DEFAULT_PUZZLE_RATING_MAXIMUM } from './puzzleCategories';
+import { clampPuzzleRating, DEFAULT_PUZZLE_RATING, startingPuzzleRating } from './puzzleCategories';
 
 export type PuzzleReviewGrade = typeof Rating.Again | typeof Rating.Hard | typeof Rating.Good | typeof Rating.Easy;
 
@@ -93,7 +93,7 @@ function defaultSettings(): PuzzleStudySettings {
     dailyNewLimit: 10,
     newCountDate: todayKey(),
     newCount: 0,
-    puzzleRatingMaximum: DEFAULT_PUZZLE_RATING_MAXIMUM,
+    puzzleRating: DEFAULT_PUZZLE_RATING,
   };
 }
 
@@ -106,15 +106,13 @@ export async function getPuzzleStudySettings() {
       await db.studySettings.put(settings);
       return settings;
     }
-    const puzzleRatingMaximum = Number.isFinite(stored.puzzleRatingMaximum) && stored.puzzleRatingMaximum! >= 0
-      ? stored.puzzleRatingMaximum
-      : DEFAULT_PUZZLE_RATING_MAXIMUM;
-    if (stored.newCountDate !== today || stored.puzzleRatingMaximum !== puzzleRatingMaximum) {
+    const puzzleRating = startingPuzzleRating(stored.puzzleRating, stored.puzzleRatingMaximum);
+    if (stored.newCountDate !== today || stored.puzzleRating !== puzzleRating) {
       const settings = {
         ...stored,
         newCountDate: today,
         newCount: stored.newCountDate !== today ? 0 : stored.newCount,
-        puzzleRatingMaximum,
+        puzzleRating,
       };
       await db.studySettings.put(settings);
       return settings;
@@ -123,11 +121,11 @@ export async function getPuzzleStudySettings() {
   });
 }
 
-export async function setPuzzleRatingMaximum(maximum: number) {
-  const puzzleRatingMaximum = Number.isFinite(maximum) ? Math.max(0, Math.floor(maximum)) : DEFAULT_PUZZLE_RATING_MAXIMUM;
+export async function setPuzzleRating(rating: number) {
+  const puzzleRating = clampPuzzleRating(rating);
   return db.transaction('rw', db.studySettings, async () => {
     const current = (await db.studySettings.get(settingsId)) || defaultSettings();
-    const settings = { ...current, puzzleRatingMaximum };
+    const settings = { ...current, puzzleRating };
     await db.studySettings.put(settings);
     return settings;
   });

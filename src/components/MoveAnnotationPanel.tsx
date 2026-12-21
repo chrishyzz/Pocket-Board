@@ -16,20 +16,14 @@ export default function MoveAnnotationPanel({ node, onComment, onSymbol }: MoveA
   const [draft, setDraft] = useState(() => splitComment(node.comment).text);
   useEffect(() => setDraft(splitComment(node.comment).text), [node]);
   return (
-    <section className="move-annotation-panel">
-      <label className="comment-field">
-        <span>Comment on {node.move?.san || 'starting position'}</span>
-        <textarea value={draft} onChange={(event) => { setDraft(event.target.value); onComment(event.target.value); }} rows={3} placeholder="Add a study note…" />
-      </label>
-      <div className="symbol-picker">
-        <span>Symbol</span>
-        <div>
-          {symbols.map((symbol) => (
-            <button type="button" className={selectedSymbol === symbol ? 'selected' : ''} key={symbol} aria-pressed={selectedSymbol === symbol} onClick={() => onSymbol(selectedSymbol === symbol ? undefined : symbol)}>{symbol}</button>
-          ))}
-          <button type="button" className="clear-symbol" aria-pressed={!selectedSymbol} onClick={() => onSymbol(undefined)}>Clear</button>
-        </div>
+    <div className="stack">
+      <textarea className="text-input note-input" aria-label="Note" value={draft} onChange={(event) => { setDraft(event.target.value); onComment(event.target.value); }} rows={4} placeholder="What to remember here" />
+      <div className="choice-row six" role="group" aria-label="Symbol">
+        {symbols.map((symbol) => (
+          <button type="button" className={selectedSymbol === symbol ? 'active' : ''} key={symbol} aria-pressed={selectedSymbol === symbol} onClick={() => onSymbol(selectedSymbol === symbol ? undefined : symbol)}>{symbol}</button>
+        ))}
       </div>
-    </section>
+      <p className="note">Tap a symbol again to clear it. Notes save as you type.</p>
+    </div>
   );
 }

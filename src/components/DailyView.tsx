@@ -1,6 +1,6 @@
 import type { Color } from 'chessops/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { db, type DailyItem, type DailyState, type StudyRecord } from '../db';
+import { db, type DailyItem, type DailyState, type PuzzleRecord, type StudyRecord } from '../db';
 import {
   buildLibrary,
   detectSide,
@@ -16,8 +16,10 @@ import {
   type GameCheck,
   type NotesLibrary,
 } from '../lib/daily';
+import { loadMissedPuzzles, MISSED_COUNT, type MissedPuzzle, type MissedPuzzles } from '../lib/missedPuzzles';
 import { loadPractice, PRACTICE_COUNT } from '../lib/practice';
 import MiniBoard from './MiniBoard';
+import MissedView from './MissedView';
 import NextMovesExercise from './NextMovesExercise';
 import PracticeView from './PracticeView';
 import SetupExercise from './SetupExercise';
@@ -30,15 +32,16 @@ interface DailyViewProps {
   onOpenSpar: () => void;
   onOpenLibrary: () => void;
   onSpar: (fen: string, title: string, color: Color) => void;
+  onViewInAnalysis: (puzzle: PuzzleRecord) => void;
 }
 
-type Screen = { name: 'home' } | { name: 'exercise'; index: number } | { name: 'done' } | { name: 'check' } | { name: 'left'; game: GameCheck } | { name: 'practice' };
+type Screen = { name: 'home' } | { name: 'exercise'; index: number } | { name: 'done' } | { name: 'check' } | { name: 'left'; game: GameCheck } | { name: 'practice' } | { name: 'missed'; puzzles: MissedPuzzle[] };
 
 function isUsable(item: DailyItem, library: NotesLibrary) {
   return item.kind === 'setup' ? !!setupAt(library, item.positionKey) : !!notesAt(library, item.positionKey)?.lines.length;
 }
 
-export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpar, onOpenLibrary, onSpar }: DailyViewProps) {
+export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpar, onOpenLibrary, onSpar, onViewInAnalysis }: DailyViewProps) {
   const [studies, setStudies] = useState<StudyRecord[]>([]);
   const [state, setState] = useState<DailyState | null>(null);
   const [screen, setScreen] = useState<Screen>({ name: 'home' });
@@ -47,6 +50,7 @@ export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpa
   const [gameText, setGameText] = useState('');
   const [gameSide, setGameSide] = useState<Color | null>(null);
   const [movesToday, setMovesToday] = useState(0);
+  const [missed, setMissed] = useState<MissedPuzzles>({ puzzles: [], doneToday: 0 });
   const fileRef = useRef<HTMLInputElement>(null);
 
   const repertoire = useMemo(() => repertoireStudy(studies, state), [studies, state?.repertoireId, state?.excludedStudyIds]);
@@ -63,6 +67,8 @@ export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpa
   }, []);
 
   const refresh = useCallback(async () => {
+    // On its own, because it waits for the puzzles to be ready and the rest of this tab doesn't have to.
+    void loadMissedPuzzles().then(setMissed).catch((reason: unknown) => console.error('Missed puzzles could not be loaded.', reason));
     try {
       const [savedStudies, savedState, practice] = await Promise.all([db.studies.toArray(), loadDailyState(), loadPractice()]);
       setStudies(savedStudies);
@@ -155,6 +161,10 @@ export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpa
     if (!file) return;
     changeGame(await file.text());
     if (fileRef.current) fileRef.current.value = '';
+  }
+
+  if (screen.name === 'missed') {
+    return <MissedView puzzles={screen.puzzles} onBack={() => { void refresh(); setScreen({ name: 'home' }); }} onViewInAnalysis={onViewInAnalysis} />;
   }
 
   if (screen.name === 'practice') {
@@ -274,6 +284,7 @@ export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpa
     );
   }
 
+  const missedLeft = Math.max(0, MISSED_COUNT - missed.doneToday);
   const studyChoices = studies.map((study) => <label key={study.id}>
     <input type="radio" name="repertoire" checked={study.id === repertoire?.id} onChange={() => chooseRepertoire(study.id!)} />
     <span>{study.title}</span>
@@ -308,6 +319,10 @@ export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpa
         <button type="button" className="primary-button daily-wide" onClick={onOpenLibrary}>Open Library</button>
       </>}
       <section className="daily-more">
+        {(missed.puzzles.length > 0 || missed.doneToday > 0) && <button type="button" className="secondary-button practice-open" disabled={!missed.puzzles.length} onClick={() => setScreen({ name: 'missed', puzzles: missed.puzzles.slice(0, missedLeft || MISSED_COUNT) })}>
+          <span>Puzzles you missed</span>
+          <small>{missedLeft && missed.puzzles.length ? `${Math.min(missedLeft, missed.puzzles.length)} today` : `Done for today${missed.puzzles.length ? ', tap for more' : ''}`}</small>
+        </button>}
         {library.chapterCount > 0 && <button type="button" className="secondary-button practice-open" onClick={() => setScreen({ name: 'practice' })}>
           <span>Practise your moves</span>
           <small>{movesToday >= PRACTICE_COUNT ? 'Done for today' : movesToday ? `${movesToday} of ${PRACTICE_COUNT} today` : `${PRACTICE_COUNT} a day, from White or Black`}</small>

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { INITIAL_FEN } from 'chessops/fen';
+import type { Color } from 'chessops/types';
 import { db, type StoredGame } from '../db';
 import { splitPgnGames } from '../pgn';
 import AnalysisBoardView from './AnalysisBoardView';
 import FreeBoardView from './FreeBoardView';
 import GamesView from './GamesView';
 import SettingsPanel from './SettingsPanel';
+import type { LibraryTool } from './StudyView';
 
 interface InitialAnalysisPosition {
   fen: string;
@@ -40,18 +42,21 @@ function makeStartingGame(initialPosition?: InitialAnalysisPosition | null): Sto
 }
 
 interface AnalysisViewProps {
+  /** Which screen to open on. */
+  start: LibraryTool;
   initialPosition?: InitialAnalysisPosition | null;
+  exitLabel: string;
+  onExit: () => void;
+  onSpar: (fen: string, title: string, color: Color) => void;
 }
 
-export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
+/** Boards and games that aren't part of a study. */
+export default function AnalysisView({ start, initialPosition, exitLabel, onExit, onSpar }: AnalysisViewProps) {
+  const [screen, setScreen] = useState<LibraryTool>(start);
   const [games, setGames] = useState<StoredGame[]>([]);
   const [selectedGame, setSelectedGame] = useState<StoredGame>(() => makeStartingGame(initialPosition));
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [gamesOpen, setGamesOpen] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(false);
-  const [setupFen, setSetupFen] = useState(initialPosition?.fen || INITIAL_FEN);
+  const [setupFen, setSetupFen] = useState(INITIAL_FEN);
   const [sessionKey, setSessionKey] = useState(0);
-  const [engineInitiallyEnabled] = useState(false);
 
   const refreshGames = useCallback(async () => {
     setGames(await db.games.orderBy('importedAt').reverse().toArray());
@@ -60,6 +65,8 @@ export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
   useEffect(() => {
     void refreshGames();
   }, [refreshGames]);
+
+  useEffect(() => { window.scrollTo(0, 0); }, [screen]);
 
   async function importPgn(text: string) {
     const imported = splitPgnGames(text);
@@ -75,43 +82,36 @@ export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
     await refreshGames();
   }
 
-  if (settingsOpen) {
-    return <SettingsPanel games={games} onClose={() => setSettingsOpen(false)} onRestored={refreshGames} />;
+  function openBoard(game: StoredGame) {
+    setSelectedGame(game);
+    setSessionKey((key) => key + 1);
+    setScreen('board');
   }
 
-  if (setupOpen) {
-    return <FreeBoardView onCancel={() => setSetupOpen(false)} onAnalyze={(game) => {
-      setSelectedGame(game);
-      setSessionKey((key) => key + 1);
-      setSetupOpen(false);
-    }} initialFen={setupFen} />;
+  if (screen === 'backup') {
+    return <SettingsPanel games={games} onClose={onExit} onRestored={refreshGames} />;
   }
 
-  if (gamesOpen) {
-    return (
-      <GamesView
-        games={games}
-        onImport={importPgn}
-        onOpen={(game) => {
-          setSelectedGame(game);
-          setSessionKey((key) => key + 1);
-          setGamesOpen(false);
-        }}
-        onDelete={(id) => void deleteGame(id)}
-        onSettings={() => setSettingsOpen(true)}
-        onFreeBoard={() => { setSetupFen(INITIAL_FEN); setGamesOpen(false); setSetupOpen(true); }}
-        onBack={() => setGamesOpen(false)}
-      />
-    );
+  if (screen === 'setup') {
+    return <FreeBoardView backLabel={start === 'setup' ? exitLabel : 'Board'} onCancel={() => start === 'setup' ? onExit() : setScreen('board')} onAnalyze={openBoard} initialFen={setupFen} />;
+  }
+
+  if (screen === 'games') {
+    return <GamesView games={games} onImport={importPgn} onOpen={openBoard} onDelete={(id) => void deleteGame(id)} onBack={onExit} />;
   }
 
   return <AnalysisBoardView
     key={sessionKey}
     game={selectedGame}
-    initialEngineEnabled={engineInitiallyEnabled}
-    onBack={() => setGamesOpen(true)}
-    onOpenGames={() => { void refreshGames(); setGamesOpen(true); }}
-    onSetupPosition={(fen) => { setSetupFen(fen); setSetupOpen(true); }}
+    title={selectedGame.event}
+    backLabel={start === 'games' ? 'Single games' : exitLabel}
+    onBack={() => {
+      if (start !== 'games') return onExit();
+      void refreshGames();
+      setScreen('games');
+    }}
+    onSpar={(fen, color) => onSpar(fen, selectedGame.event, color)}
+    onSetupPosition={(fen) => { setSetupFen(fen); setScreen('setup'); }}
     onGameChange={setSelectedGame}
   />;
 }

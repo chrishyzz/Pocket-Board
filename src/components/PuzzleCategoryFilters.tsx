@@ -25,16 +25,17 @@ export default function PuzzleCategoryFilters({
 
   return (
     <>
-      <label className="filter-field">
+      <label className="field">
         <span>Theme</span>
-        <select value={theme} onChange={(event) => onThemeChange(event.target.value)}>
+        <select className="text-input" value={theme} onChange={(event) => onThemeChange(event.target.value)}>
           <option value="any">Any theme</option>
           {themes.map((value) => <option value={value} key={value}>{formatPuzzleCategory(value)}</option>)}
         </select>
       </label>
-      <label className="filter-field">
-        <span>Opening tag</span>
+      <label className="field">
+        <span>Opening</span>
         <input
+          className="text-input"
           type="search"
           list={openingTagsId}
           value={openingTag}
