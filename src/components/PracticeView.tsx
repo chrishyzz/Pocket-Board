@@ -54,26 +54,30 @@ interface PracticeMoveProps {
 
 function PracticeMove({ position, color, isLast, onAnswer, onNext, onSpar }: PracticeMoveProps) {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
+  /** The right move, played on the board after a miss. */
+  const [corrected, setCorrected] = useState<PracticeAnswer | undefined>();
+  const [tries, setTries] = useState(0);
   const [saved, setSaved] = useState(false);
   const chess = useMemo(() => Chess.fromSetup(parseFen(position.fen).unwrap()).unwrap(), [position.fen]);
   const destinations = useMemo(() => legalDestinations(chess), [chess]);
   const answer = attempt?.answer;
+  const played = answer || corrected;
   const main = position.answers[0];
   const lastMove = useMemo(
-    () => answer ? squaresOf(position.fen, answer.uci) : squaresOf(position.previousFen, position.previousUci),
-    [answer, position],
+    () => played ? squaresOf(position.fen, played.uci) : squaresOf(position.previousFen, position.previousUci),
+    [played, position],
   );
   const shapes = useMemo<DrawShape[]>(() => {
-    if (!attempt || answer) return [];
+    if (!attempt || played) return [];
     return position.answers.flatMap(({ uci }) => {
       const squares = squaresOf(position.fen, uci);
       return squares ? [{ orig: squares[0], dest: squares[1], brush: 'green' }] : [];
     });
-  }, [attempt, answer, position]);
+  }, [attempt, played, position]);
 
-  const comments = [...new Set([position.comment, (answer || main).comment].filter(Boolean))];
-  const others = position.answers.filter((other) => other !== (answer || main));
-  const nothingToRead = !!answer && !comments.length && !others.length;
+  const comments = [...new Set([position.comment, (played || main).comment].filter(Boolean))];
+  const others = position.answers.filter((other) => other !== (played || main));
+  const nothingToRead = !!played && !comments.length && !others.length;
 
   useEffect(() => {
     if (!saved || !nothingToRead) return;
@@ -91,7 +95,11 @@ function PracticeMove({ position, color, isLast, onAnswer, onNext, onSpar }: Pra
 
   function play(from: string, to: string) {
     const move = moveFromBoard(chess, from, to);
-    if (move) void answerWith(makeUci(move), makeSan(chess, move));
+    if (!move) return;
+    // Counted so the board puts the piece back after another wrong move.
+    setTries((count) => count + 1);
+    if (attempt) setCorrected(position.answers.find((item) => item.uci === makeUci(move)));
+    else void answerWith(makeUci(move), makeSan(chess, move));
   }
 
   return (
@@ -101,21 +109,21 @@ function PracticeMove({ position, color, isLast, onAnswer, onNext, onSpar }: Pra
         <p>{lineText(position) || 'The first move'}</p>
       </header>
       <ChessBoard
-        fen={answer?.fen || position.fen}
-        turnColor={answer ? (color === 'white' ? 'black' : 'white') : color}
+        fen={played?.fen || position.fen}
+        turnColor={played ? (color === 'white' ? 'black' : 'white') : color}
         orientation={color}
         lastMove={lastMove}
         destinations={destinations}
         bestMoves={shapes}
-        movable={!attempt}
+        movable={!played}
         autoCastle
-        positionKey={attempt ? 1 : 0}
+        positionKey={tries}
         onMove={play}
       />
       {!attempt ? <button type="button" className="secondary-button daily-wide" onClick={() => void answerWith(null)}>Show me</button> : <>
         <div role="status">
-          <p className={`practice-result${answer ? ' right' : ''}`}>{answer ? `Yes, ${numberedMove(position.fen, answer.san)}` : `Your notes play ${numberedMove(position.fen, main.san)}`}</p>
-          {!answer && <p className="daily-note">{attempt.san ? `You played ${attempt.san}. ` : ''}It comes back at the end of this session.</p>}
+          <p className={`practice-result${played ? ' right' : ''}`}>{answer ? `Yes, ${numberedMove(position.fen, answer.san)}` : corrected ? `That’s it, ${numberedMove(position.fen, corrected.san)}` : `Your notes play ${numberedMove(position.fen, main.san)}`}</p>
+          {!answer && <p className="daily-note">{attempt.san ? `You played ${attempt.san}. ` : ''}{corrected ? 'This one comes back at the end.' : 'Play the right move on the board.'}</p>}
           {others.length > 0 && <p className="daily-note">Your notes also have {others.map(({ san }) => san).join(', ')} here.</p>}
         </div>
         {comments.map((comment) => <blockquote className="daily-quote" key={comment}>{comment}</blockquote>)}
