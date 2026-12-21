@@ -2,8 +2,9 @@ import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { parseSquare } from 'chessops/util';
 import { useMemo, useState } from 'react';
-import { formatLine, movePiece, setupDestinations, type SetupNotes, type SetupPiece } from '../lib/daily';
+import { movePiece, numberedMove, setupDestinations, type SetupNotes, type SetupPiece } from '../lib/daily';
 import ChessBoard from './ChessBoard';
+import MoveLine from './MoveLine';
 
 interface SetupExerciseProps {
   setup: SetupNotes;
@@ -24,6 +25,8 @@ function pieceName({ role, from }: SetupPiece) {
 export default function SetupExercise({ setup, detail, nextLabel, onNext }: SetupExerciseProps) {
   const [moves, setMoves] = useState<{ from: string; to: string }[]>([]);
   const [revealed, setRevealed] = useState(false);
+  const [step, setStep] = useState(setup.moves.length);
+  const atEnd = step === setup.moves.length;
   const side = setup.color === 'white' ? 'White' : 'Black';
   const startBoard = setup.startFen.split(' ')[0];
   const board = useMemo(() => moves.reduce((fen, move) => movePiece(fen, move.from, move.to), startBoard), [moves, startBoard]);
@@ -32,19 +35,19 @@ export default function SetupExercise({ setup, detail, nextLabel, onNext }: Setu
     piece,
     yours: moves.reduce((square, move) => square === move.from ? move.to : square, piece.from),
   })).filter(({ piece, yours }) => yours !== piece.from || piece.to !== piece.from), [moves, setup]);
-  const differences = useMemo<DrawShape[]>(() => revealed
+  const differences = useMemo<DrawShape[]>(() => revealed && atEnd
     ? rows.filter(({ piece, yours }) => piece.to && piece.to !== yours).map(({ piece }) => ({ orig: piece.to as Key, brush: 'yellow' }))
-    : [], [revealed, rows]);
-  const comments = setup.moves.map((move) => move.comment).filter(Boolean);
+    : [], [revealed, atEnd, rows]);
+  const moveLabel = (index: number) => numberedMove(index ? setup.moves[index - 1].fen : setup.startFen, setup.moves[index].san);
 
   return (
-    <div className="daily-exercise">
+    <div className={`daily-exercise${revealed ? ' revealed' : ''}`}>
       <header className="daily-exercise-heading">
         <h1>Where do {side}’s pieces go?</h1>
         <p>{revealed ? 'This is the setup your notes reach.' : `From “${detail}”. Move ${side}’s pieces and pawns to where you’d like them. The other side stays still.`}</p>
       </header>
       <ChessBoard
-        fen={revealed ? setup.endFen : board}
+        fen={revealed ? (step ? setup.moves[step - 1].fen : setup.startFen) : board}
         turnColor={setup.color}
         orientation={setup.color}
         destinations={destinations}
@@ -58,6 +61,11 @@ export default function SetupExercise({ setup, detail, nextLabel, onNext }: Setu
         <button type="button" className="secondary-button" onClick={() => setMoves((previous) => previous.slice(0, -1))} disabled={!moves.length}>Undo</button>
         <button type="button" className="primary-button" onClick={() => setRevealed(true)}>Show my notes</button>
       </div> : <>
+        <div className="daily-line-controls">
+          <button type="button" aria-label="Previous move" onClick={() => setStep((value) => value - 1)} disabled={!step}>‹</button>
+          <span role="status">{atEnd ? 'Final setup' : step ? moveLabel(step - 1) : 'Starting position'}</span>
+          <button type="button" aria-label="Next move" onClick={() => setStep((value) => value + 1)} disabled={atEnd}>›</button>
+        </div>
         <table className="daily-setup-table">
           <thead><tr><th scope="col">Piece</th><th scope="col">You</th><th scope="col">Notes</th></tr></thead>
           <tbody>{rows.map(({ piece, yours }) => <tr key={piece.from}>
@@ -66,8 +74,14 @@ export default function SetupExercise({ setup, detail, nextLabel, onNext }: Setu
             <td className={piece.to === yours ? '' : 'different'}>{piece.to || 'traded'}</td>
           </tr>)}</tbody>
         </table>
-        <p className="daily-note">{formatLine(setup.startFen, setup.moves.map((move) => move.san))}</p>
-        {comments.map((comment) => <blockquote className="daily-quote" key={comment}>{comment}</blockquote>)}
+        <section className="daily-other-lines">
+          <h2>How your notes get there</h2>
+          <div><MoveLine startFen={setup.startFen} moves={setup.moves} step={step} onSelect={setStep} /></div>
+        </section>
+        {setup.moves.map((move, index) => move.comment && <div className="daily-move-comment" key={index}>
+          <button type="button" onClick={() => setStep(index + 1)}>{moveLabel(index)}</button>
+          <blockquote className="daily-quote">{move.comment}</blockquote>
+        </div>)}
         <button type="button" className="primary-button daily-wide" onClick={onNext}>{nextLabel}</button>
       </>}
     </div>

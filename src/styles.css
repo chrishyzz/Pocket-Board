@@ -676,11 +676,16 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .daily-quote { margin: 0; color: #e6d6b4; font: italic 17px/1.4 Georgia, 'Times New Roman', serif; overflow-wrap: anywhere; white-space: pre-line; }
 .daily-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .daily-compare section { padding-top: 10px; border-top: 1px solid #41464a; }
-.daily-compare p { margin: 5px 0 0; font-size: 16px; font-weight: 600; line-height: 1.5; }
-.daily-compare p.daily-note { font-size: 13px; font-weight: 400; }
-.daily-move-comment strong { font-size: 14px; }
+.daily-compare div { margin-top: 5px; font-size: 16px; font-weight: 600; line-height: 1.5; }
+.daily-compare .daily-note { margin-top: 5px; }
+.daily-move-comment button { min-height: 36px; padding: 0; border: 0; background: none; color: #e7e6e1; cursor: pointer; font-size: 14px; font-weight: 700; text-decoration: underline; text-decoration-color: #67583c; text-underline-offset: 4px; }
+.move-line { display: flex; flex-wrap: wrap; align-items: center; margin-left: -6px; }
+.move-line button { min-height: 38px; padding: 0 6px; border: 0; border-radius: 3px; background: none; color: #e7e6e1; cursor: pointer; font-size: 16px; font-weight: 600; white-space: nowrap; }
+.move-line button.current { background: var(--gold); color: #181711; }
+.move-line small { margin-right: 4px; color: #a7adab; font-size: 13px; font-weight: 400; }
+.move-line button.current small { color: inherit; }
 .daily-move-comment .daily-quote { margin-top: 2px; font-size: 15px; }
-.daily-other-lines button { display: block; width: 100%; min-height: 44px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: #d4d4cf; cursor: pointer; font-size: 14px; line-height: 1.45; text-align: left; }
+.daily-other-lines > div { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .daily-setup-table { width: 100%; border-collapse: collapse; font-size: 15px; }
 .daily-setup-table th { font-weight: 400; text-align: left; }
 .daily-setup-table thead th { padding-bottom: 5px; color: #a7adab; font-size: 13px; }
@@ -688,6 +693,10 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .daily-setup-table td { font-weight: 600; }
 .daily-setup-table td.different { color: #d9bd85; }
 .daily-game-input { width: 100%; padding: 13px; resize: vertical; border: 1px solid #41464a; border-radius: 4px; background: #111417; color: #e7e6e1; font: 16px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.daily-side { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px; color: #c9cac5; font-size: 15px; }
+.daily-side span { padding-right: 6px; }
+.daily-side button { min-height: 46px; border: 1px solid #41464a; border-radius: 4px; background: #111417; color: #a7adab; cursor: pointer; font-size: 15px; }
+.daily-side button.active { border-color: var(--gold); background: #302a20; color: #e8dfcb; }
 .daily-takeaways { margin: 0; padding: 0; list-style: none; }
 .daily-takeaways li { padding: 12px 0 2px; border-top: 1px solid var(--line); }
 .daily-takeaways span { color: #a7adab; font-size: 13px; }
@@ -695,4 +704,9 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 
 @media (min-width: 600px) {
   .daily-exercise .board-frame, .daily-large-board { width: 100%; margin: 0; border: 1px solid #4b4c45; }
+}
+
+/* Keeps the board in view while tapping through moves further down the page. */
+@media (max-width: 599px) and (min-height: 640px) {
+  .daily-exercise.revealed .board-frame { position: sticky; z-index: 5; top: 0; }
 }

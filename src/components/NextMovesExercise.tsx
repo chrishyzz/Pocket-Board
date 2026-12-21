@@ -7,8 +7,9 @@ import type { Color } from 'chessops/types';
 import { kingCastlesTo, makeSquare, makeUci, parseSquare, parseUci } from 'chessops/util';
 import { useMemo, useState } from 'react';
 import { legalDestinations, normalizeUci } from '../lib/boardMoves';
-import { addLineToNotes, closestLineFirst, formatLine, numberedMove, plyOf, type PositionNotes } from '../lib/daily';
+import { addLineToNotes, closestLineFirst, numberedMove, plyOf, type PositionNotes } from '../lib/daily';
 import ChessBoard from './ChessBoard';
+import MoveLine from './MoveLine';
 
 const MAX_MOVES = 6;
 
@@ -52,20 +53,21 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
   const [entered, setEntered] = useState<EnteredMove[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [step, setStep] = useState(0);
-  const [lineIndex, setLineIndex] = useState(0);
+  // The line on the board: one of the saved lines, or the moves that were entered.
+  const [shown, setShown] = useState<number | 'entered'>(0);
   const [flipped, setFlipped] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState('');
 
   const lines = useMemo(() => closestLineFirst(notes.lines, entered.map((move) => move.uci)), [notes, revealed]);
-  const line = lines[lineIndex];
+  const shownMoves = shown === 'entered' ? entered : lines[shown]?.moves || [];
   const currentFen = revealed
-    ? step ? line.moves[step - 1].fen : fen
+    ? step ? shownMoves[step - 1].fen : fen
     : entered.at(-1)?.fen || fen;
   const position = useMemo(() => Chess.fromSetup(parseFen(currentFen).unwrap()).unwrap(), [currentFen]);
   const destinations = useMemo(() => legalDestinations(position), [position]);
-  const lastUci = revealed ? line?.moves[step - 1]?.uci : entered.at(-1)?.uci;
-  const lastFen = (revealed ? line?.moves[step - 2]?.fen : entered.at(-2)?.fen) || fen;
+  const lastUci = revealed ? shownMoves[step - 1]?.uci : entered.at(-1)?.uci;
+  const lastFen = (revealed ? shownMoves[step - 2]?.fen : entered.at(-2)?.fen) || fen;
   const lastMove = useMemo(() => squaresOf(lastFen, lastUci), [lastFen, lastUci]);
   const drawnByHand = notes.shapes.length > 0;
   const firstMoves = useMemo(() => [...new Map(notes.lines.map(({ moves }) => [moves[0].uci, moves[0].san])).entries()], [notes]);
@@ -96,6 +98,19 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
     setEntered((previous) => [...previous, { san, uci: makeUci(move), fen: makeFen(next.toSetup()) }]);
   }
 
+  function show(next: number | 'entered', nextStep: number) {
+    setShown(next);
+    setStep(nextStep);
+  }
+
+  function lineComments(index: number) {
+    const moves = lines[index]?.moves || [];
+    return moves.map((move, position) => move.comment && <div className="daily-move-comment" key={`${index}-${position}`}>
+      <button type="button" onClick={() => show(index, position + 1)}>{numberedMove(position ? moves[position - 1].fen : fen, move.san)}</button>
+      <blockquote className="daily-quote">{move.comment}</blockquote>
+    </div>);
+  }
+
   async function saveLine() {
     setSaveState('saving');
     setError('');
@@ -118,7 +133,7 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
   });
 
   return (
-    <div className="daily-exercise">
+    <div className={`daily-exercise${revealed ? ' revealed' : ''}`}>
       <header className="daily-exercise-heading">
         <h1>{title}</h1>
         <p>{intro}</p>
@@ -141,7 +156,7 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
         </ol>
         <div className="daily-actions with-undo">
           <button type="button" className="secondary-button" onClick={() => setEntered((previous) => previous.slice(0, -1))} disabled={!entered.length}>Undo</button>
-          <button type="button" className="primary-button" onClick={() => { setRevealed(true); setStep(0); setLineIndex(0); }}>Show my notes</button>
+          <button type="button" className="primary-button" onClick={() => { setRevealed(true); setStep(0); setShown(0); }}>Show my notes</button>
         </div>
         <div className="daily-hint">
           <p>Stop whenever you like. Nothing is marked right or wrong.</p>
@@ -149,9 +164,9 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
         </div>
       </> : <>
         <div className="daily-line-controls">
-          <button type="button" aria-label="Previous move in your notes" onClick={() => setStep((value) => value - 1)} disabled={!step}>‹</button>
-          <span role="status">{step ? numberedMove(step > 1 ? line.moves[step - 2].fen : fen, line.moves[step - 1].san) : 'Step through your notes'}</span>
-          <button type="button" aria-label="Next move in your notes" onClick={() => setStep((value) => value + 1)} disabled={!line || step >= line.moves.length}>›</button>
+          <button type="button" aria-label="Previous move" onClick={() => setStep((value) => value - 1)} disabled={!step}>‹</button>
+          <span role="status">{step ? numberedMove(step > 1 ? shownMoves[step - 2].fen : fen, shownMoves[step - 1].san) : 'Tap a move to see it'}</span>
+          <button type="button" aria-label="Next move" onClick={() => setStep((value) => value + 1)} disabled={step >= shownMoves.length}>›</button>
           <button type="button" className="daily-flip" onClick={() => setFlipped((value) => !value)}>Flip</button>
         </div>
         {notes.comments.map((comment) => <blockquote className="daily-quote" key={comment}>{comment}</blockquote>)}
@@ -160,16 +175,19 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
           {drawnByHand && firstIsDrawn && ` ${firstEntered.san} is one of them.`}
         </p>}
         <div className="daily-compare">
-          <section><h2>You played</h2><p>{entered.length ? formatLine(fen, entered.map((move) => move.san)) : 'No moves'}</p>{gameMove && <p className="daily-note">In the game: {gameMove}</p>}</section>
-          <section><h2>Your notes</h2><p>{line ? `${formatLine(fen, line.moves.map((move) => move.san))}${line.truncated ? ' …' : ''}` : 'Nothing saved after this'}</p></section>
+          <section><h2>You played</h2><div>{entered.length ? <MoveLine startFen={fen} moves={entered} step={shown === 'entered' ? step : undefined} onSelect={(next) => show('entered', next)} /> : 'No moves'}</div>{gameMove && <p className="daily-note">In the game: {gameMove}</p>}</section>
+          <section><h2>Your notes</h2><div>{lines[0] ? <MoveLine startFen={fen} moves={lines[0].moves} truncated={lines[0].truncated} step={shown === 0 ? step : undefined} onSelect={(next) => show(0, next)} /> : 'Nothing saved after this'}</div></section>
         </div>
-        {line?.moves.map((move, index) => move.comment && <div className="daily-move-comment" key={`${lineIndex}-${index}`}>
-          <strong>{numberedMove(index ? line.moves[index - 1].fen : fen, move.san)}</strong>
-          <blockquote className="daily-quote">{move.comment}</blockquote>
-        </div>)}
+        {lineComments(0)}
         {lines.length > 1 && <section className="daily-other-lines">
           <h2>Other lines in your notes</h2>
-          {lines.map((other, index) => index !== lineIndex && <button type="button" key={other.moves.map((move) => move.uci).join()} onClick={() => { setLineIndex(index); setStep(0); }}>{formatLine(fen, other.moves.map((move) => move.san))}{other.truncated ? ' …' : ''}</button>)}
+          {lines.slice(1).map((other, offset) => {
+            const index = offset + 1;
+            return <div key={other.moves.map((move) => move.uci).join()}>
+              <MoveLine startFen={fen} moves={other.moves} truncated={other.truncated} step={shown === index ? step : undefined} onSelect={(next) => show(index, next)} />
+              {shown === index && lineComments(index)}
+            </div>;
+          })}
         </section>}
         {error && <p className="error-message" role="alert">{error}</p>}
         <div className="daily-actions">

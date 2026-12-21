@@ -93,17 +93,6 @@ export function numberedMove(fenBefore: string, san: string) {
   return `${setup.fullmoves}${setup.turn === 'white' ? '' : '…'} ${san}`;
 }
 
-export function formatLine(startFen: string, sans: string[]) {
-  let ply = plyOf(startFen);
-  return sans.map((san, index) => {
-    const number = Math.floor(ply / 2) + 1;
-    const white = ply % 2 === 0;
-    ply += 1;
-    // A non-breaking space keeps each number with its move when a line wraps.
-    return white ? `${number}\u00a0${san}` : index === 0 ? `${number}…\u00a0${san}` : san;
-  }).join(' ');
-}
-
 function mainLine(node: MoveTreeNode, limit: number) {
   const line: MoveTreeNode[] = [];
   for (let next: MoveTreeNode | undefined = node.children[0]; next && line.length < limit; next = next.children[0]) line.push(next);
@@ -346,13 +335,27 @@ export interface GameCheck {
   positionKey: string;
   /** The move played from that position, or undefined when the game ends inside the notes. */
   played?: string;
-  lastMove?: string;
+  fenAfter?: string;
+  /** Whether you or your opponent made the move that left the notes. */
+  leftBy: 'you' | 'opponent';
   notesContinue: boolean;
-  orientation: Color;
+  side: Color;
+}
+
+/** Recognises your side when a player's name matches the Lichess account your studies were exported from. */
+export function detectSide(input: string, studies: StudyRecord[]): Color | null {
+  const headers = splitPgnGames(input)[0]?.headers;
+  if (!headers) return null;
+  const names = new Set(studies.flatMap((study) => study.chapters)
+    .map((chapter) => chapter.headers.Annotator?.match(/lichess\.org\/@\/([\w-]+)/i)?.[1].toLowerCase())
+    .filter(Boolean));
+  if (headers.White && names.has(headers.White.toLowerCase())) return 'white';
+  if (headers.Black && names.has(headers.Black.toLowerCase())) return 'black';
+  return null;
 }
 
 /** Finds the last position of a game that is also in the notes. */
-export function findWhereGameLeft(library: NotesLibrary, input: string): GameCheck {
+export function findWhereGameLeft(library: NotesLibrary, input: string, side: Color): GameCheck {
   const [game] = splitPgnGames(input);
   if (!game) throw new Error('Paste a game first.');
   const tree = parseMoveTree(game.pgn);
@@ -368,9 +371,10 @@ export function findWhereGameLeft(library: NotesLibrary, input: string): GameChe
     fen: nodes[last].fen,
     positionKey: positionKey(nodes[last].fen),
     played: nodes[last + 1]?.move?.san,
-    lastMove: nodes[last].move?.san,
+    fenAfter: nodes[last + 1]?.fen,
+    leftBy: parseFen(nodes[last].fen).unwrap().turn === side ? 'you' : 'opponent',
     notesContinue: matches.some(({ node }) => node.children.length > 0),
-    orientation: matches[0].orientation,
+    side,
   };
 }
 

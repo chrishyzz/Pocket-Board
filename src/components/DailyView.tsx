@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db, type DailyItem, type DailyState, type StudyRecord } from '../db';
 import {
   buildLibrary,
+  detectSide,
   findWhereGameLeft,
   loadDailyState,
   notesAt,
@@ -39,6 +40,7 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
   const [error, setError] = useState('');
   const [checkError, setCheckError] = useState('');
   const [gameText, setGameText] = useState('');
+  const [gameSide, setGameSide] = useState<Color | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const included = useMemo(() => studies.filter((study) => !state?.excludedStudyIds.includes(study.id!)), [studies, state?.excludedStudyIds]);
@@ -117,20 +119,31 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
     void save({ ...state, excludedStudyIds });
   }
 
-  function checkGame(text: string) {
+  function checkGame(text: string, side: Color) {
     setCheckError('');
     try {
-      setScreen({ name: 'left', game: findWhereGameLeft(library, text) });
+      setScreen({ name: 'left', game: findWhereGameLeft(library, text, side) });
     } catch (reason) {
       setCheckError(reason instanceof Error ? reason.message : 'That game could not be read.');
     }
   }
 
+  function changeGame(text: string) {
+    setGameText(text);
+    setCheckError('');
+    const detected = detectSide(text, studies);
+    if (detected) setGameSide(detected);
+  }
+
+  function closeGame() {
+    setGameText('');
+    setGameSide(null);
+    setScreen({ name: 'home' });
+  }
+
   async function checkFile(file?: File) {
     if (!file) return;
-    const text = await file.text();
-    setGameText(text);
-    checkGame(text);
+    changeGame(await file.text());
     if (fileRef.current) fileRef.current.value = '';
   }
 
@@ -170,33 +183,40 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
     const { game } = screen;
     const notes = notesAt(library, game.positionKey);
     const moveNumber = Number(game.fen.split(' ')[5]);
-    const side = game.fen.split(' ')[1] === 'w' ? 'White' : 'Black';
     const played = game.played && numberedMove(game.fen, game.played);
+    const you = game.leftBy === 'you';
+    const who = you ? 'you' : 'your opponent';
+    const expected = [...new Set(notes?.lines.map(({ moves }) => moves[0].san))];
+    const boardFen = you ? game.fen : game.fenAfter || game.fen;
+    const sparTitle = `${notes?.source.chapterTitle || 'Game'} · move ${moveNumber}`;
     return (
       <main className="screen daily-screen">
         <button type="button" className="back-link" onClick={() => setScreen({ name: 'check' })}>‹ Check a game</button>
-        {notes && game.notesContinue && played ? <NextMovesExercise
+        {notes && game.notesContinue && played && you ? <NextMovesExercise
           key={game.fen}
           fen={game.fen}
-          orientation={game.orientation}
+          orientation={game.side}
           notes={notes}
-          title={`The game left your notes at move ${moveNumber}`}
-          intro={`From “${notes.source.chapterTitle}”. ${side} played ${played}. What would you play here now?`}
+          title={`You left your notes at move ${moveNumber}`}
+          intro={`From “${notes.source.chapterTitle}”. You played ${played}. What would you play here now?`}
           gameMove={played}
           nextLabel="Done"
-          onNext={() => { setGameText(''); setScreen({ name: 'home' }); }}
-          onSpar={() => onSpar(game.fen, `${notes.source.chapterTitle} · move ${moveNumber}`, game.orientation)}
+          onNext={closeGame}
+          onSpar={() => onSpar(game.fen, sparTitle, game.side)}
           onNotesChanged={() => void refresh()}
         /> : <div className="daily-exercise">
           <header className="daily-exercise-heading">
-            <h1>{played ? `Your notes stop at move ${moveNumber}` : 'The whole game is in your notes'}</h1>
-            <p>{played ? `The game followed them all the way, then ${side} played ${played}.` : 'It ended before leaving any line you have saved.'}</p>
+            <h1>{!played ? 'The whole game is in your notes' : game.notesContinue ? `Your opponent left your notes at move ${moveNumber}` : `Your notes stop at move ${moveNumber}`}</h1>
+            <p>{!played ? 'It ended before leaving any line you have saved.'
+              : game.notesContinue ? `You were still in your notes. Your opponent played ${played}, which isn’t in them.`
+                : `The game followed them all the way, then ${who} played ${played}.`}</p>
           </header>
-          <span className="daily-large-board"><MiniBoard fen={game.fen} orientation={game.orientation} /></span>
+          <span className="daily-large-board"><MiniBoard fen={boardFen} orientation={game.side} /></span>
+          {played && game.notesContinue && <p className="daily-note">Your notes cover {expected.join(', ')} here.</p>}
           {notes?.comments.map((comment) => <blockquote className="daily-quote" key={comment}>{comment}</blockquote>)}
           <div className="daily-actions">
-            <button type="button" className="secondary-button" onClick={() => onSpar(game.fen, `Game position · move ${moveNumber}`, game.orientation)}>Spar from here</button>
-            <button type="button" className="primary-button" onClick={() => { setGameText(''); setScreen({ name: 'home' }); }}>Done</button>
+            <button type="button" className="secondary-button" onClick={() => onSpar(boardFen, sparTitle, game.side)}>Spar from here</button>
+            <button type="button" className="primary-button" onClick={closeGame}>Done</button>
           </div>
         </div>}
       </main>
@@ -209,10 +229,14 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
         <button type="button" className="back-link" onClick={() => setScreen({ name: 'home' })}>‹ Today</button>
         <h1>Check a game</h1>
         <p className="daily-lead">Paste a game to find where it left your notes.</p>
-        <textarea className="daily-game-input" value={gameText} onChange={(event) => setGameText(event.target.value)} rows={9} aria-label="Game PGN" placeholder="1. e4 c5 2. Nf3 Nc6 …" />
+        <textarea className="daily-game-input" value={gameText} onChange={(event) => changeGame(event.target.value)} rows={9} aria-label="Game PGN" placeholder="1. e4 c5 2. Nf3 Nc6 …" />
+        <div className="daily-side" role="group" aria-label="Which side did you play?">
+          <span>I played</span>
+          {(['white', 'black'] as const).map((side) => <button type="button" key={side} className={gameSide === side ? 'active' : ''} aria-pressed={gameSide === side} onClick={() => setGameSide(side)}>{side === 'white' ? 'White' : 'Black'}</button>)}
+        </div>
         {checkError && <p className="error-message" role="alert">{checkError}</p>}
         <input ref={fileRef} type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain" hidden onChange={(event) => void checkFile(event.target.files?.[0])} />
-        <button type="button" className="primary-button daily-wide" onClick={() => checkGame(gameText)} disabled={!gameText.trim()}>Find the moment</button>
+        <button type="button" className="primary-button daily-wide" onClick={() => gameSide && checkGame(gameText, gameSide)} disabled={!gameText.trim() || !gameSide}>Find the moment</button>
         <button type="button" className="secondary-button daily-wide" onClick={() => fileRef.current?.click()}>Choose a PGN file</button>
         <p className="daily-note">The game is only used for this check. It isn’t saved.</p>
       </main>
