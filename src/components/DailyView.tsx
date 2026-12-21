@@ -1,0 +1,274 @@
+import type { Color } from 'chessops/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { db, type DailyItem, type DailyState, type StudyRecord } from '../db';
+import {
+  buildLibrary,
+  findWhereGameLeft,
+  loadDailyState,
+  notesAt,
+  numberedMove,
+  pickDailyItems,
+  seenKey,
+  setupAt,
+  todayKey,
+  type GameCheck,
+  type NotesLibrary,
+} from '../lib/daily';
+import MiniBoard from './MiniBoard';
+import NextMovesExercise from './NextMovesExercise';
+import SetupExercise from './SetupExercise';
+
+interface DailyViewProps {
+  active: boolean;
+  onOpenPuzzles: () => void;
+  onOpenSpar: () => void;
+  onOpenLibrary: () => void;
+  onSpar: (fen: string, title: string, color: Color) => void;
+}
+
+type Screen = { name: 'home' } | { name: 'exercise'; index: number } | { name: 'done' } | { name: 'check' } | { name: 'left'; game: GameCheck };
+
+function isUsable(item: DailyItem, library: NotesLibrary) {
+  return item.kind === 'setup' ? !!setupAt(library, item.positionKey) : !!notesAt(library, item.positionKey)?.lines.length;
+}
+
+export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLibrary, onSpar }: DailyViewProps) {
+  const [studies, setStudies] = useState<StudyRecord[]>([]);
+  const [state, setState] = useState<DailyState | null>(null);
+  const [screen, setScreen] = useState<Screen>({ name: 'home' });
+  const [error, setError] = useState('');
+  const [checkError, setCheckError] = useState('');
+  const [gameText, setGameText] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const included = useMemo(() => studies.filter((study) => !state?.excludedStudyIds.includes(study.id!)), [studies, state?.excludedStudyIds]);
+  const library = useMemo(() => buildLibrary(included), [included]);
+
+  const save = useCallback(async (next: DailyState) => {
+    setState(next);
+    try {
+      await db.dailyState.put(next);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save today’s progress.');
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [savedStudies, savedState] = await Promise.all([db.studies.toArray(), loadDailyState()]);
+      setStudies(savedStudies);
+      setState((current) => current || savedState);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Your notes could not be opened.');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (active) void refresh();
+  }, [active, refresh]);
+
+  // A new day, or notes that no longer hold today's positions, gets a fresh five.
+  useEffect(() => {
+    if (!state || !active || screen.name !== 'home') return;
+    const today = todayKey();
+    const current = state.date === today && state.items.length > 0 && state.items.every((item) => isUsable(item, library));
+    if (current) return;
+    const items = pickDailyItems(library, state.seen);
+    if (!items.length && !state.items.length) return;
+    void save({ ...state, date: today, items });
+  }, [state, active, screen.name, library, save]);
+
+  useEffect(() => { window.scrollTo(0, 0); }, [screen]);
+
+  if (error) return <main className="screen"><h1>Today</h1><p className="error-message" role="alert">{error}</p></main>;
+  if (!state) return <main className="screen"><h1>Today</h1><p className="muted-copy">Opening your notes…</p></main>;
+
+  const items = state.items;
+  const nextIndex = items.findIndex((item) => !item.done);
+  const finished = items.length > 0 && nextIndex < 0;
+  const count = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five'][items.length] || items.length;
+
+  function takeawayFor(item: DailyItem) {
+    if (item.kind === 'setup') return setupAt(library, item.positionKey)?.moves.map((move) => move.comment).filter(Boolean).at(-1);
+    const notes = notesAt(library, item.positionKey);
+    return notes?.comments[0] || notes?.lines.flatMap(({ moves }) => moves.map((move) => move.comment)).find(Boolean);
+  }
+
+  function finishItem(index: number) {
+    if (!state) return;
+    const item = items[index];
+    const nextItems = items.map((other, position) => position === index ? { ...other, done: true, takeaway: takeawayFor(item) } : other);
+    void save({ ...state, items: nextItems, seen: { ...state.seen, [seenKey(item)]: Date.now() } });
+    const following = nextItems.findIndex((other) => !other.done);
+    setScreen(following < 0 ? { name: 'done' } : { name: 'exercise', index: following });
+  }
+
+  function anotherFive() {
+    if (!state) return;
+    void save({ ...state, date: todayKey(), items: pickDailyItems(library, state.seen) });
+    setScreen({ name: 'home' });
+  }
+
+  function toggleStudy(id: number) {
+    if (!state) return;
+    const excludedStudyIds = state.excludedStudyIds.includes(id)
+      ? state.excludedStudyIds.filter((other) => other !== id)
+      : [...state.excludedStudyIds, id];
+    void save({ ...state, excludedStudyIds });
+  }
+
+  function checkGame(text: string) {
+    setCheckError('');
+    try {
+      setScreen({ name: 'left', game: findWhereGameLeft(library, text) });
+    } catch (reason) {
+      setCheckError(reason instanceof Error ? reason.message : 'That game could not be read.');
+    }
+  }
+
+  async function checkFile(file?: File) {
+    if (!file) return;
+    const text = await file.text();
+    setGameText(text);
+    checkGame(text);
+    if (fileRef.current) fileRef.current.value = '';
+  }
+
+  if (screen.name === 'exercise') {
+    const item = items[screen.index];
+    const isLast = items.filter((other) => !other.done).length <= 1;
+    const nextLabel = isLast ? 'Finish' : 'Next';
+    const setup = item.kind === 'setup' ? setupAt(library, item.positionKey) : null;
+    const notes = item.kind === 'moves' ? notesAt(library, item.positionKey) : null;
+    const turn = item.fen.split(' ')[1] === 'w' ? 'White' : 'Black';
+    return (
+      <main className="screen daily-screen">
+        <div className="daily-progress">
+          <button type="button" className="back-link" onClick={() => setScreen({ name: 'home' })}>Stop here</button>
+          <span>{screen.index + 1} of {items.length}</span>
+        </div>
+        <div className="daily-progress-bar" aria-hidden="true">{items.map((other, index) => <i key={seenKey(other)} className={other.done || index === screen.index ? 'filled' : ''} />)}</div>
+        {setup && <SetupExercise key={seenKey(item)} setup={setup} detail={item.title} nextLabel={nextLabel} onNext={() => finishItem(screen.index)} />}
+        {notes && <NextMovesExercise
+          key={seenKey(item)}
+          fen={item.fen}
+          orientation={item.orientation}
+          notes={notes}
+          title="What happens next?"
+          intro={`From “${item.title}”. ${turn} to move. Play a few moves for both sides.`}
+          nextLabel={nextLabel}
+          onNext={() => finishItem(screen.index)}
+          onSpar={() => onSpar(item.fen, `${item.title} · ${item.detail}`, item.orientation)}
+          onNotesChanged={() => void refresh()}
+        />}
+        {!setup && !notes && <><p className="muted-copy">This position is no longer in your notes.</p><button type="button" className="primary-button daily-wide" onClick={() => finishItem(screen.index)}>{nextLabel}</button></>}
+      </main>
+    );
+  }
+
+  if (screen.name === 'left') {
+    const { game } = screen;
+    const notes = notesAt(library, game.positionKey);
+    const moveNumber = Number(game.fen.split(' ')[5]);
+    const side = game.fen.split(' ')[1] === 'w' ? 'White' : 'Black';
+    const played = game.played && numberedMove(game.fen, game.played);
+    return (
+      <main className="screen daily-screen">
+        <button type="button" className="back-link" onClick={() => setScreen({ name: 'check' })}>‹ Check a game</button>
+        {notes && game.notesContinue && played ? <NextMovesExercise
+          key={game.fen}
+          fen={game.fen}
+          orientation={game.orientation}
+          notes={notes}
+          title={`The game left your notes at move ${moveNumber}`}
+          intro={`From “${notes.source.chapterTitle}”. ${side} played ${played}. What would you play here now?`}
+          gameMove={played}
+          nextLabel="Done"
+          onNext={() => { setGameText(''); setScreen({ name: 'home' }); }}
+          onSpar={() => onSpar(game.fen, `${notes.source.chapterTitle} · move ${moveNumber}`, game.orientation)}
+          onNotesChanged={() => void refresh()}
+        /> : <div className="daily-exercise">
+          <header className="daily-exercise-heading">
+            <h1>{played ? `Your notes stop at move ${moveNumber}` : 'The whole game is in your notes'}</h1>
+            <p>{played ? `The game followed them all the way, then ${side} played ${played}.` : 'It ended before leaving any line you have saved.'}</p>
+          </header>
+          <span className="daily-large-board"><MiniBoard fen={game.fen} orientation={game.orientation} /></span>
+          {notes?.comments.map((comment) => <blockquote className="daily-quote" key={comment}>{comment}</blockquote>)}
+          <div className="daily-actions">
+            <button type="button" className="secondary-button" onClick={() => onSpar(game.fen, `Game position · move ${moveNumber}`, game.orientation)}>Spar from here</button>
+            <button type="button" className="primary-button" onClick={() => { setGameText(''); setScreen({ name: 'home' }); }}>Done</button>
+          </div>
+        </div>}
+      </main>
+    );
+  }
+
+  if (screen.name === 'check') {
+    return (
+      <main className="screen daily-screen">
+        <button type="button" className="back-link" onClick={() => setScreen({ name: 'home' })}>‹ Today</button>
+        <h1>Check a game</h1>
+        <p className="daily-lead">Paste a game to find where it left your notes.</p>
+        <textarea className="daily-game-input" value={gameText} onChange={(event) => setGameText(event.target.value)} rows={9} aria-label="Game PGN" placeholder="1. e4 c5 2. Nf3 Nc6 …" />
+        {checkError && <p className="error-message" role="alert">{checkError}</p>}
+        <input ref={fileRef} type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain" hidden onChange={(event) => void checkFile(event.target.files?.[0])} />
+        <button type="button" className="primary-button daily-wide" onClick={() => checkGame(gameText)} disabled={!gameText.trim()}>Find the moment</button>
+        <button type="button" className="secondary-button daily-wide" onClick={() => fileRef.current?.click()}>Choose a PGN file</button>
+        <p className="daily-note">The game is only used for this check. It isn’t saved.</p>
+      </main>
+    );
+  }
+
+  if (screen.name === 'done') {
+    return (
+      <main className="screen daily-screen">
+        <h1>That’s your {String(count).toLowerCase()}</h1>
+        <p className="daily-lead">From your notes today:</p>
+        <ul className="daily-takeaways">
+          {items.map((item) => <li key={seenKey(item)}>
+            <span>{item.title} · {item.detail}</span>
+            <p>{item.takeaway || 'No comment saved here yet.'}</p>
+            <button type="button" className="quiet-button" onClick={() => onSpar(item.fen, `${item.title} · ${item.detail}`, item.orientation)}>Spar this</button>
+          </li>)}
+        </ul>
+        <button type="button" className="primary-button daily-wide" onClick={() => setScreen({ name: 'home' })}>Finish</button>
+      </main>
+    );
+  }
+
+  return (
+    <main className="screen daily-screen">
+      <h1>{finished ? 'Done for today' : items.length ? `Today’s ${String(count).toLowerCase()}` : 'Today'}</h1>
+      {items.length ? <>
+        <ol className="daily-list">
+          {items.map((item) => <li key={seenKey(item)} className={item.done ? 'done' : ''}>
+            <MiniBoard fen={item.fen} orientation={item.orientation} />
+            <span className="daily-list-copy"><strong>{item.title}</strong><small>{item.kind === 'setup' ? 'Piece setup' : 'Next moves'} · {item.detail}</small></span>
+            {item.done && <span className="daily-done-mark">Done</span>}
+          </li>)}
+        </ol>
+        {finished
+          ? <div className="daily-actions"><button type="button" className="secondary-button" onClick={anotherFive}>Another five</button><button type="button" className="primary-button" onClick={() => setScreen({ name: 'done' })}>See today’s notes</button></div>
+          : <button type="button" className="primary-button daily-wide" onClick={() => setScreen({ name: 'exercise', index: nextIndex })}>{nextIndex > 0 ? 'Carry on' : 'Start'}</button>}
+      </> : <>
+        <p className="daily-lead">{studies.length ? 'None of the studies you’ve chosen has a line long enough to practise yet.' : 'Import your opening study to get five positions from it each day.'}</p>
+        <button type="button" className="primary-button daily-wide" onClick={onOpenLibrary}>Open Library</button>
+      </>}
+      <section className="daily-more">
+        {library.chapterCount > 0 && <button type="button" className="secondary-button" onClick={() => { setCheckError(''); setScreen({ name: 'check' }); }}>Check a game against my notes</button>}
+        <div>
+          <button type="button" className="secondary-button" onClick={onOpenPuzzles}>Solve puzzles</button>
+          <button type="button" className="secondary-button" onClick={onOpenSpar}>Spar a position</button>
+        </div>
+      </section>
+      {studies.length > 0 && <details className="daily-sources">
+        <summary>Studies used here</summary>
+        {studies.map((study) => <label key={study.id}>
+          <input type="checkbox" checked={!state.excludedStudyIds.includes(study.id!)} onChange={() => toggleStudy(study.id!)} />
+          <span>{study.title}</span>
+        </label>)}
+        <p className="daily-note">These are used for your five and for game checks. Leaving one out can change today’s five.</p>
+      </details>}
+    </main>
+  );
+}

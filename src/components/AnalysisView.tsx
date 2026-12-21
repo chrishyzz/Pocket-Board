@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { INITIAL_FEN } from 'chessops/fen';
 import { db, type StoredGame } from '../db';
 import { splitPgnGames } from '../pgn';
@@ -6,8 +6,6 @@ import AnalysisBoardView from './AnalysisBoardView';
 import FreeBoardView from './FreeBoardView';
 import GamesView from './GamesView';
 import SettingsPanel from './SettingsPanel';
-
-const SparringView = lazy(() => import('./SparringView'));
 
 interface InitialAnalysisPosition {
   fen: string;
@@ -43,13 +41,9 @@ function makeStartingGame(initialPosition?: InitialAnalysisPosition | null): Sto
 
 interface AnalysisViewProps {
   initialPosition?: InitialAnalysisPosition | null;
-  mode: 'analysis' | 'sparring';
-  onModeChange: (mode: 'analysis' | 'sparring') => void;
-  studyPosition: { fen: string; title: string } | null;
-  onChooseFromStudies: () => void;
 }
 
-function AnalysisWorkspace({ initialPosition }: Pick<AnalysisViewProps, 'initialPosition'>) {
+export default function AnalysisView({ initialPosition }: AnalysisViewProps) {
   const [games, setGames] = useState<StoredGame[]>([]);
   const [selectedGame, setSelectedGame] = useState<StoredGame>(() => makeStartingGame(initialPosition));
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -120,18 +114,4 @@ function AnalysisWorkspace({ initialPosition }: Pick<AnalysisViewProps, 'initial
     onSetupPosition={(fen) => { setSetupFen(fen); setSetupOpen(true); }}
     onGameChange={setSelectedGame}
   />;
-}
-
-export default function AnalysisView({ initialPosition, mode, onModeChange, studyPosition, onChooseFromStudies }: AnalysisViewProps) {
-  return (
-    <>
-      <nav className="analysis-mode-tabs" aria-label="Analysis tools">
-        <button type="button" className={mode === 'analysis' ? 'active' : ''} aria-pressed={mode === 'analysis'} onClick={() => onModeChange('analysis')}>Analysis</button>
-        <button type="button" className={mode === 'sparring' ? 'active' : ''} aria-pressed={mode === 'sparring'} onClick={() => onModeChange('sparring')}>Sparring</button>
-      </nav>
-      {mode === 'analysis'
-        ? <AnalysisWorkspace initialPosition={initialPosition} />
-        : <Suspense fallback={<main className="screen"><p className="muted-copy">Loading Sparring…</p></main>}><SparringView studyPosition={studyPosition} onChooseFromStudies={onChooseFromStudies} /></Suspense>}
-    </>
-  );
 }

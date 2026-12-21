@@ -11,7 +11,7 @@ const DATABASE_PAGE_SIZE = 40;
 function makeChapter(game: StoredGame): StudyChapter {
   return {
     id: crypto.randomUUID(),
-    title: game.event === 'Unlabelled game' ? `${game.white} vs ${game.black}` : game.event,
+    title: game.headers.ChapterName || (game.event === 'Unlabelled game' ? `${game.white} vs ${game.black}` : game.event),
     pgn: game.pgn,
     headers: game.headers,
     white: game.white,
@@ -194,9 +194,9 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
         return games.length;
       }
       games.forEach((game) => parseMoveTree(game.pgn));
-      const defaultTitle = games[0].event === 'Unlabelled game'
+      const defaultTitle = games[0].headers.StudyName || (games[0].event === 'Unlabelled game'
         ? `${games[0].white} vs ${games[0].black}`
-        : games[0].event;
+        : games[0].event);
       const title = defaultTitle;
       await createStudy(title, [], games.map(makeChapter));
       setMessage(`Imported ${games.length} ${games.length === 1 ? 'game' : 'games'} into “${title}”.`);

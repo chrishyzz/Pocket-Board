@@ -4,6 +4,7 @@ import { INITIAL_FEN } from 'chessops/fen';
 import type { Key } from 'chessground/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { db, type StoredGame, type StudyChapter, type StudyRecord } from '../db';
+import { replaceCommentText, splitComment } from '../lib/comments';
 import {
   setMultiPv,
   startAnalysis,
@@ -139,7 +140,7 @@ export default function AnalysisBoardView({
   const parsed = useMemo(() => treeFor(game.pgn), [game.pgn]);
   const [tree, setTree] = useState<MoveTree | null>(parsed.tree);
   const [current, setCurrent] = useState<MoveTreeNode | null>(parsed.tree?.root || null);
-  const [flipped, setFlipped] = useState(false);
+  const [flipped, setFlipped] = useState(game.headers.Orientation === 'black');
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [moveError, setMoveError] = useState('');
   const [engineEnabled, setEngineEnabled] = useState(initialEngineEnabled);
@@ -166,6 +167,7 @@ export default function AnalysisBoardView({
     gameSessionRef.current = gameSessionKey;
     setTree(parsed.tree);
     setCurrent(parsed.tree?.root || null);
+    setFlipped(game.headers.Orientation === 'black');
     setBoardRevision((revision) => revision + 1);
     setSaveState('saved');
     setMoveError('');
@@ -199,6 +201,7 @@ export default function AnalysisBoardView({
     const last = activeNode.move ? parseUci(activeNode.move.uci) : undefined;
     return last && 'from' in last ? [makeSquare(last.from), makeSquare(last.to)] : undefined;
   }, [activeNode.move?.uci]);
+  const commentShapes = useMemo(() => splitComment(activeNode.comment).shapes, [activeNode.comment]);
   const bestResult = engineResults.find((result) => result.line === 1);
   const moveAnnotation = activeNode.move && activeNode.symbols?.length
     ? (() => {
@@ -365,7 +368,7 @@ export default function AnalysisBoardView({
   }
 
   function handleComment(comment: string) {
-    setNodeComment(activeNode, comment);
+    setNodeComment(activeNode, replaceCommentText(activeNode.comment, comment));
     saveTree();
   }
 
@@ -578,7 +581,7 @@ export default function AnalysisBoardView({
               orientation={flipped ? 'black' : 'white'}
               lastMove={lastMove}
               destinations={destinations}
-              bestMoves={engineEnabled ? engineArrows : []}
+              bestMoves={engineEnabled ? engineArrows : commentShapes}
               positionKey={boardRevision}
               annotation={moveAnnotation}
               autoCastle

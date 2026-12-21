@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { splitComment } from '../lib/comments';
 import type { MoveTreeNode } from '../lib/moveTree';
 
 const symbols = ['!', '?', '!!', '??', '!?', '?!'];
@@ -10,11 +12,14 @@ interface MoveAnnotationPanelProps {
 
 export default function MoveAnnotationPanel({ node, onComment, onSymbol }: MoveAnnotationPanelProps) {
   const selectedSymbol = node.symbols?.[0];
+  // Saving trims the comment, so the text being typed is kept here to allow spaces and new lines.
+  const [draft, setDraft] = useState(() => splitComment(node.comment).text);
+  useEffect(() => setDraft(splitComment(node.comment).text), [node]);
   return (
     <section className="move-annotation-panel">
       <label className="comment-field">
         <span>Comment on {node.move?.san || 'starting position'}</span>
-        <textarea value={node.comment || ''} onChange={(event) => onComment(event.target.value)} rows={3} placeholder="Add a study note…" />
+        <textarea value={draft} onChange={(event) => { setDraft(event.target.value); onComment(event.target.value); }} rows={3} placeholder="Add a study note…" />
       </label>
       <div className="symbol-picker">
         <span>Symbol</span>

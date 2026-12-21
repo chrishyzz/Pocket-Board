@@ -139,6 +139,26 @@ export interface WoodpeckerSet {
   createdAt: number;
 }
 
+export interface DailyItem {
+  kind: 'moves' | 'setup';
+  positionKey: string;
+  title: string;
+  detail: string;
+  fen: string;
+  orientation: 'white' | 'black';
+  done: boolean;
+  takeaway?: string;
+}
+
+export interface DailyState {
+  id: 'daily';
+  date: string;
+  items: DailyItem[];
+  /** When each exercise was last finished, so sessions favour positions not seen for longest. */
+  seen: Record<string, number>;
+  excludedStudyIds: number[];
+}
+
 class PocketBoardDatabase extends Dexie {
   games!: EntityTable<StoredGame, 'id'>;
   puzzles!: EntityTable<PuzzleRecord, 'id'>;
@@ -152,6 +172,7 @@ class PocketBoardDatabase extends Dexie {
   pgnDatabases!: EntityTable<PgnDatabase, 'id'>;
   pgnDatabaseGames!: EntityTable<PgnDatabaseGame, 'id'>;
   pgnDatabaseGameContent!: EntityTable<PgnDatabaseGameContent, 'id'>;
+  dailyState!: EntityTable<DailyState, 'id'>;
 
   constructor() {
     super('pocket-board');
@@ -217,6 +238,9 @@ class PocketBoardDatabase extends Dexie {
       pgnDatabases: '++id, name, importedAt',
       pgnDatabaseGames: '++id, databaseId, white, black, result, event, date, opening, eco',
       pgnDatabaseGameContent: '&id',
+    });
+    this.version(8).stores({
+      dailyState: '&id',
     });
   }
 }
