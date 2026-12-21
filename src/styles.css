@@ -95,12 +95,15 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .board-annotation { align-self: start; justify-self: end; display: grid; min-width: 20px; height: 20px; place-items: center; margin: 5%; padding: 0 3px; border: 1px solid #f4e5ac; border-radius: 50%; background: #c94d3d; color: #fff8df; box-shadow: 0 1px 5px #0009; font: 700 10px/1 ui-sans-serif, system-ui, sans-serif; }
 .board-annotation- { background: #589a78; }
 .cg-wrap cg-board { background-color: #a4ae98; }
-.cg-wrap coords { color: #555950; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 8px; font-weight: 700; }
-.cg-wrap coords.files coord:nth-child(odd), .cg-wrap coords.ranks coord:nth-child(even) { color: #e6dfc9; }
-.puzzle-session .cg-wrap coords.ranks { top: 0; left: 0; width: 12.5%; }
-.puzzle-session .cg-wrap coords.ranks.left { left: 0; align-items: flex-start; }
-.puzzle-session .cg-wrap coords.files { bottom: 0; left: 0; height: 12.5%; }
-.puzzle-session .cg-wrap coords.files coord { display: flex; align-items: flex-end; justify-content: flex-end; padding: 0 3px 2px 0; }
+/* Each label sits inside its own edge square: ranks top left, files bottom left where pieces leave most room. */
+.cg-wrap coords { color: #555950; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 9px; font-weight: 700; line-height: 1; opacity: 1; }
+.cg-wrap coords.ranks { top: 0; left: 0; width: 12.5%; height: 100%; }
+.cg-wrap coords.files { bottom: 0; left: 0; width: 100%; height: 12.5%; }
+.cg-wrap coords coord { display: flex; flex: 0 0 12.5%; box-sizing: border-box; min-width: 0; min-height: 0; }
+.cg-wrap coords.ranks coord { align-items: flex-start; justify-content: flex-start; padding: 2px 0 0 2px; transform: none; }
+.cg-wrap coords.files coord { align-items: flex-end; justify-content: flex-start; padding: 0 0 1px 2px; text-transform: lowercase; }
+.cg-wrap.orientation-white coords coord:nth-child(odd), .cg-wrap.orientation-black coords coord:nth-child(even) { color: #f3eddb; }
+.cg-wrap.orientation-white coords coord:nth-child(even), .cg-wrap.orientation-black coords coord:nth-child(odd) { color: #555950; }
 .cg-wrap square.last-move { background-color: rgba(200,169,110,.48); }
 .cg-wrap square.selected { background-color: rgba(200,169,110,.62); }
 .board-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0 22px; }
