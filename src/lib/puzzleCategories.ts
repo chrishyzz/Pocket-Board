@@ -1,12 +1,17 @@
 import type { PuzzleRecord } from '../db';
 
-export const DEFAULT_PUZZLE_RATING_MAXIMUM = 2500;
+export const MIN_PUZZLE_RATING = 1300;
+export const MAX_PUZZLE_RATING = 2900;
+export const PUZZLE_RATING_STEP = 100;
+export const DEFAULT_PUZZLE_RATING = 1800;
+/** How far below and above the chosen rating puzzles are taken from. */
+export const PUZZLE_RATING_SPREAD = 100;
+const OLD_DEFAULT_RATING_MAXIMUM = 2500;
 
 export interface PuzzleCategorySelection {
   theme: string;
   openingTag: string;
-  minRating: number;
-  maxRating: number;
+  rating: number;
 }
 
 const themeOrder = [
@@ -73,15 +78,25 @@ export function sortPuzzleThemes(themes: string[]) {
   });
 }
 
-export function puzzleMatchesCategories(puzzle: PuzzleRecord, selection: PuzzleCategorySelection) {
-  const openingSearch = normalizeCategory(selection.openingTag);
-  return (selection.theme === 'any' || puzzle.themes.includes(selection.theme))
-    && (!openingSearch || puzzle.openingTags.some((tag) => normalizeCategory(tag).includes(openingSearch)))
-    && puzzle.rating >= selection.minRating
-    && puzzle.rating <= selection.maxRating;
+export function clampPuzzleRating(value: number) {
+  const bounded = Math.min(MAX_PUZZLE_RATING, Math.max(MIN_PUZZLE_RATING, Number.isFinite(value) ? value : DEFAULT_PUZZLE_RATING));
+  return Math.round(bounded / PUZZLE_RATING_STEP) * PUZZLE_RATING_STEP;
 }
 
-export function getPuzzleRatingMaximum(puzzles: PuzzleRecord[]) {
-  const highestRating = puzzles.reduce((highest, puzzle) => Math.max(highest, puzzle.rating), 0);
-  return Math.max(3000, Math.ceil(highestRating / 100) * 100);
+/** Where the slider starts. A highest rating typed into an earlier version is kept as the top of the range. */
+export function startingPuzzleRating(rating?: number, oldMaximum?: number) {
+  if (rating !== undefined) return clampPuzzleRating(rating);
+  if (oldMaximum === undefined || oldMaximum === OLD_DEFAULT_RATING_MAXIMUM) return DEFAULT_PUZZLE_RATING;
+  return clampPuzzleRating(oldMaximum - PUZZLE_RATING_SPREAD);
+}
+
+/** Theme and opening only. Reviews that are due use this, so a rating change never hides them. */
+export function puzzleMatchesKind(puzzle: PuzzleRecord, { theme, openingTag }: Omit<PuzzleCategorySelection, 'rating'>) {
+  const openingSearch = normalizeCategory(openingTag);
+  return (theme === 'any' || puzzle.themes.includes(theme))
+    && (!openingSearch || puzzle.openingTags.some((tag) => normalizeCategory(tag).includes(openingSearch)));
+}
+
+export function puzzleMatchesCategories(puzzle: PuzzleRecord, selection: PuzzleCategorySelection) {
+  return Math.abs(puzzle.rating - selection.rating) <= PUZZLE_RATING_SPREAD && puzzleMatchesKind(puzzle, selection);
 }

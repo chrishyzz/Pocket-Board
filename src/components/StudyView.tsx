@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Color } from 'chessops/types';
+import { INITIAL_FEN } from 'chessops/fen';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db, toStoredGame, type PgnDatabase, type PgnDatabaseGame, type StoredGame, type StudyChapter, type StudyRecord } from '../db';
 import { splitPgnGames } from '../pgn';
 import { parseMoveTree } from '../lib/moveTree';
 import { findEarlierCopy, linesOnlyInLibrary, withEarlierIds } from '../lib/studyImport';
 import AnalysisBoardView from './AnalysisBoardView';
+import HoldButton from './HoldButton';
+import MiniBoard from './MiniBoard';
+import { ActionSheet, MoreMenu, NameSheet, PasteSheet, type SheetAction } from './Sheet';
 
 const LARGE_PGN_GAME_COUNT = 64;
 const DATABASE_IMPORT_BATCH_SIZE = 200;
 const DATABASE_PAGE_SIZE = 40;
+/** How far into a chapter its small board looks, so chapters from the starting position don't all look the same. */
+const PREVIEW_PLIES = 12;
+const BLANK_HEADERS = { Event: 'Study', White: 'White', Black: 'Black', Result: '*' };
 
 function makeChapter(game: StoredGame): StudyChapter {
   return {
@@ -28,8 +36,29 @@ function makeStudy(title: string, tags: string[], chapters: StudyChapter[], now 
   return { title, tags, chapters, createdAt: now, updatedAt: now };
 }
 
-function studyDate(study: StudyRecord) {
-  return study.chapters[0]?.date || new Date(study.createdAt).toLocaleDateString();
+function blankChapter(title: string): StudyChapter {
+  const pgn = `${Object.entries(BLANK_HEADERS).map(([name, value]) => `[${name} "${value}"]`).join('\n')}\n\n*`;
+  return { ...makeChapter(toStoredGame(pgn, BLANK_HEADERS)), title };
+}
+
+function chapterTitle(chapter: StudyChapter) {
+  return chapter.title || chapter.event || 'Chapter';
+}
+
+function chapterPreview(chapter: StudyChapter): { fen: string; orientation: Color } {
+  const orientation = chapter.headers.Orientation === 'black' ? 'black' : 'white';
+  try {
+    const tree = parseMoveTree(chapter.pgn);
+    let node = tree.root;
+    if (!tree.headers.FEN) for (let ply = 0; ply < PREVIEW_PLIES && node.children[0]; ply += 1) node = node.children[0];
+    return { fen: node.fen, orientation };
+  } catch {
+    return { fen: INITIAL_FEN, orientation };
+  }
+}
+
+function countOf(count: number, noun: string) {
+  return `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 function fileSlug(value: string) {
@@ -85,19 +114,29 @@ interface PendingImport {
   onlyInLibrary: string[];
 }
 
+export type LibraryTool = 'board' | 'setup' | 'games' | 'backup';
+
 interface StudyViewProps {
-  onChooseSparringPosition?: (fen: string, title: string) => void;
+  active: boolean;
+  /** Changes when the person asks to return to the first screen. */
+  homeSignal: number;
+  /** Where to return to when Spar asked for a position from here. */
+  backToSpar?: () => void;
+  onSpar: (fen: string, title: string, color: Color) => void;
+  onOpenTool: (tool: LibraryTool) => void;
 }
 
-export default function StudyView({ onChooseSparringPosition }: StudyViewProps) {
+export default function StudyView({ active, homeSignal, backToSpar, onSpar, onOpenTool }: StudyViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const databaseFileRef = useRef<HTMLInputElement>(null);
-  const pgnRef = useRef<HTMLTextAreaElement>(null);
   const [studies, setStudies] = useState<StudyRecord[]>([]);
   const [pgnDatabases, setPgnDatabases] = useState<PgnDatabase[]>([]);
-  const [selectedStudy, setSelectedStudy] = useState<StudyRecord | null>(null);
+  const [singleGames, setSingleGames] = useState(0);
+  const [selectedStudyId, setSelectedStudyId] = useState<number | null>(null);
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
-  const [libraryView, setLibraryView] = useState<'studies' | 'databases'>('studies');
+  const [sheet, setSheet] = useState<'add' | 'paste' | 'chapters' | null>(null);
+  const [held, setHeld] = useState<{ study: StudyRecord; chapter?: StudyChapter } | { database: PgnDatabase } | null>(null);
+  const [renaming, setRenaming] = useState<{ study: StudyRecord; chapter?: StudyChapter } | null>(null);
   const [selectedDatabaseId, setSelectedDatabaseId] = useState<number | null>(null);
   const [databaseGames, setDatabaseGames] = useState<PgnDatabaseGame[]>([]);
   const [databaseLoading, setDatabaseLoading] = useState(false);
@@ -113,19 +152,23 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
   const [message, setMessage] = useState('');
 
   const refreshStudies = useCallback(async () => {
-    const [savedStudies, savedDatabases] = await Promise.all([
+    const [savedStudies, savedDatabases, gameCount] = await Promise.all([
       db.studies.orderBy('updatedAt').reverse().toArray(),
       db.pgnDatabases.orderBy('importedAt').reverse().toArray(),
+      db.games.count(),
     ]);
     setStudies(savedStudies);
     setPgnDatabases(savedDatabases);
+    setSingleGames(gameCount);
   }, []);
 
+  // Also picks up a game that Spar has just saved to a study.
   useEffect(() => {
+    if (!active) return;
     void refreshStudies()
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'The study library could not be opened.'))
       .finally(() => setLoading(false));
-  }, [refreshStudies]);
+  }, [active, refreshStudies]);
 
   useEffect(() => {
     if (selectedDatabaseId === null) {
@@ -144,8 +187,55 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
     return () => { active = false; };
   }, [selectedDatabaseId]);
 
+  useEffect(() => {
+    if (!homeSignal) return;
+    goHome();
+  }, [homeSignal]);
+
+  useEffect(() => { window.scrollTo(0, 0); }, [selectedStudyId, activeChapterId, selectedDatabaseId, databasePage]);
+
+  const selectedStudy = studies.find((study) => study.id === selectedStudyId);
+  const previews = useMemo(() => selectedStudy?.chapters.map(chapterPreview) || [], [selectedStudy?.chapters]);
   const activeChapter = selectedStudy?.chapters.find((chapter) => chapter.id === activeChapterId);
   const selectedDatabase = pgnDatabases.find((database) => database.id === selectedDatabaseId);
+
+  function goHome() {
+    setSelectedStudyId(null);
+    setActiveChapterId(null);
+    setSelectedDatabaseId(null);
+    setError('');
+    setMessage('');
+  }
+
+  function showStudy(study: StudyRecord, chapterId: string | null = null) {
+    setSelectedDatabaseId(null);
+    setSelectedStudyId(study.id!);
+    setActiveChapterId(chapterId);
+    setError('');
+    setMessage('');
+  }
+
+  /** Changes the saved copy of a study, so an edit never overwrites one made a moment earlier. */
+  async function updateStudy(id: number, change: (study: StudyRecord) => Partial<StudyRecord>) {
+    const updated = await db.transaction('rw', db.studies, async () => {
+      const study = await db.studies.get(id);
+      if (!study) throw new Error('This study no longer exists in the library.');
+      const next = { ...study, ...change(study), updatedAt: Date.now() };
+      await db.studies.put(next);
+      return next;
+    });
+    setStudies((previous) => previous.map((study) => study.id === id ? updated : study));
+    return updated;
+  }
+
+  async function attempt(action: () => Promise<unknown>, fallback: string) {
+    setError('');
+    try {
+      await action();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : fallback);
+    }
+  }
 
   async function createPgnDatabase(name: string, games: StoredGame[]) {
     const generatedId = await db.pgnDatabases.add({ name, importedAt: Date.now(), gameCount: 0 });
@@ -174,8 +264,6 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
     }
     await refreshStudies();
     setSelectedDatabaseId(databaseId);
-    setLibraryView('databases');
-    setMessage(`Imported ${games.length} games into “${name}”.`);
   }
 
   async function createStudy(title: string, tags: string[], chapters: StudyChapter[]) {
@@ -183,10 +271,7 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
     const id = await db.studies.add(study);
     const saved = { ...study, id };
     setStudies((previous) => [saved, ...previous]);
-    setSelectedStudy(saved);
-    setActiveChapterId(chapters[0]?.id || null);
-    setError('');
-    setMessage('');
+    showStudy(saved, chapters.length === 1 ? chapters[0].id : null);
   }
 
   async function importPgn(text: string, fileName = '', forceDatabase = false) {
@@ -216,7 +301,6 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
         return games.length;
       }
       await createStudy(title, [], chapters);
-      setMessage(`Imported ${games.length} ${games.length === 1 ? 'game' : 'games'} into “${title}”.`);
       return games.length;
     } finally {
       setBusy(false);
@@ -250,39 +334,30 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
     }
   }
 
-  async function handleImport(text: string, fileName = '', forceDatabase = false) {
-    try {
-      const count = await importPgn(text, fileName, forceDatabase);
-      if (count && pgnRef.current) pgnRef.current.value = '';
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not import PGN.');
-    }
-  }
-
   async function handleFile(file?: File, forceDatabase = false) {
     if (!file) return;
+    await attempt(async () => importPgn(await file.text(), file.name, forceDatabase), 'Could not import PGN.');
+    if (fileRef.current) fileRef.current.value = '';
+    if (databaseFileRef.current) databaseFileRef.current.value = '';
+  }
+
+  async function pasteGames(text: string) {
     try {
-      await handleImport(await file.text(), file.name, forceDatabase);
+      await importPgn(text);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not read the PGN file.');
-    } finally {
-      if (fileRef.current) fileRef.current.value = '';
-      if (databaseFileRef.current) databaseFileRef.current.value = '';
+      return reason instanceof Error ? reason.message : 'Could not import PGN.';
     }
   }
 
-  async function appendPgnToStudy(text: string) {
+  async function pasteChapters(text: string) {
     if (!selectedStudy?.id) return;
-    const games = splitPgnGames(text);
-    if (!games.length) throw new Error('No PGN games found in that file.');
-    const addedChapters = games.map(makeChapter);
-    const chapters = [...selectedStudy.chapters, ...addedChapters];
-    const updatedStudy = { ...selectedStudy, chapters, updatedAt: Date.now() };
-    const updated = await db.studies.update(selectedStudy.id, { chapters, updatedAt: updatedStudy.updatedAt });
-    if (!updated) throw new Error('This study no longer exists in the library.');
-    setSelectedStudy(updatedStudy);
-    setStudies((previous) => previous.map((study) => study.id === updatedStudy.id ? updatedStudy : study));
-    setActiveChapterId(addedChapters[0].id);
+    try {
+      const games = splitPgnGames(text);
+      if (!games.length) return 'No games found in that PGN.';
+      await updateStudy(selectedStudy.id, (study) => ({ chapters: [...study.chapters, ...games.map(makeChapter)] }));
+    } catch (reason) {
+      return reason instanceof Error ? reason.message : 'Could not add PGN chapters.';
+    }
   }
 
   async function addSelectedDatabaseGames() {
@@ -307,13 +382,7 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
       if (targetStudyId) {
         const study = studies.find((item) => item.id?.toString() === targetStudyId);
         if (!study?.id) throw new Error('The selected study is no longer available.');
-        const updatedAt = Date.now();
-        const updatedStudy = { ...study, chapters: [...study.chapters, ...chapters], updatedAt };
-        const updated = await db.studies.update(study.id, { chapters: updatedStudy.chapters, updatedAt });
-        if (!updated) throw new Error('The selected study is no longer available.');
-        setStudies((previous) => previous.map((item) => item.id === study.id ? updatedStudy : item));
-        setSelectedStudy(updatedStudy);
-        setActiveChapterId(chapters[0]?.id || null);
+        showStudy(await updateStudy(study.id, (saved) => ({ chapters: [...saved.chapters, ...chapters] })));
       } else {
         await createStudy(selectedDatabase.name, [], chapters);
       }
@@ -343,135 +412,107 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
     }
   }
 
-  async function addBlankChapter() {
-    if (!selectedStudy?.id) return;
-    const headers = { Event: 'Study', White: 'White', Black: 'Black', Result: '*' };
-    const pgn = `${Object.entries(headers).map(([name, value]) => `[${name} "${value}"]`).join('\n')}\n\n*`;
-    const chapter: StudyChapter = {
-      ...makeChapter(toStoredGame(pgn, headers)),
-      title: `Chapter ${selectedStudy.chapters.length + 1}`,
-    };
-    const chapters = [...selectedStudy.chapters, chapter];
-    const updatedAt = Date.now();
-    const updated = await db.studies.update(selectedStudy.id, { chapters, updatedAt });
-    if (!updated) throw new Error('This study no longer exists in the library.');
-    const updatedStudy = { ...selectedStudy, chapters, updatedAt };
-    setSelectedStudy(updatedStudy);
-    setStudies((previous) => previous.map((study) => study.id === updatedStudy.id ? updatedStudy : study));
+  async function addBlankChapter(study: StudyRecord) {
+    const chapter = blankChapter(`Chapter ${study.chapters.length + 1}`);
+    await updateStudy(study.id!, (saved) => ({ chapters: [...saved.chapters, chapter] }));
     setActiveChapterId(chapter.id);
   }
 
-  async function createBlankStudy() {
-    const headers = { Event: 'Study', White: 'White', Black: 'Black', Result: '*' };
-    const chapter = {
-      ...makeChapter(toStoredGame(`${Object.entries(headers).map(([name, value]) => `[${name} "${value}"]`).join('\n')}\n\n*`, headers)),
-      title: 'Chapter 1',
-    };
-    try {
-      await createStudy('Untitled study', [], [chapter]);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not create a study.');
-    }
+  async function persistChapter(study: StudyRecord, chapterId: string, game: StoredGame) {
+    await updateStudy(study.id!, (saved) => ({
+      chapters: saved.chapters.map((chapter) => chapter.id === chapterId ? { ...chapter, ...game, id: chapterId } : chapter),
+    }));
   }
 
-  async function persistChapter(game: StoredGame) {
-    if (!selectedStudy?.id || !activeChapterId) throw new Error('This study chapter is no longer available.');
-    const chapters = selectedStudy.chapters.map((chapter) => chapter.id === activeChapterId
-      ? { ...chapter, ...game, id: chapter.id }
-      : chapter);
-    const updatedStudy = { ...selectedStudy, chapters, updatedAt: Date.now() };
-    const updated = await db.studies.update(selectedStudy.id, { chapters, updatedAt: updatedStudy.updatedAt });
-    if (!updated) throw new Error('This study no longer exists in the library.');
-    setSelectedStudy(updatedStudy);
-    setStudies((previous) => previous.map((study) => study.id === updatedStudy.id ? updatedStudy : study));
+  async function rename(study: StudyRecord, title: string, chapterId?: string) {
+    await updateStudy(study.id!, (saved) => chapterId
+      ? { chapters: saved.chapters.map((chapter) => chapter.id === chapterId ? { ...chapter, title } : chapter) }
+      : { title });
   }
 
-  async function updateStudyTitle(title: string) {
-    if (!selectedStudy?.id) return;
-    const updatedAt = Date.now();
-    try {
-      const updated = await db.studies.update(selectedStudy.id, { title, updatedAt });
-      if (!updated) throw new Error('This study no longer exists in the library.');
-      setSelectedStudy((study) => study ? { ...study, title, updatedAt } : study);
-      setStudies((previous) => previous.map((study) => study.id === selectedStudy.id ? { ...study, title, updatedAt } : study));
-      setError('');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save the study title.');
-    }
+  async function deleteStudy(study: StudyRecord) {
+    if (!window.confirm(`Delete “${study.title}” and all its chapters?`)) return;
+    await db.studies.delete(study.id!);
+    setStudies((previous) => previous.filter((item) => item.id !== study.id));
+    if (selectedStudyId === study.id) goHome();
   }
 
-  async function updateChapterTitle(title: string) {
-    if (!selectedStudy?.id || !activeChapterId) return;
-    const chapters = selectedStudy.chapters.map((chapter) => chapter.id === activeChapterId ? { ...chapter, title } : chapter);
-    const updatedAt = Date.now();
-    try {
-      const updated = await db.studies.update(selectedStudy.id, { chapters, updatedAt });
-      if (!updated) throw new Error('This study no longer exists in the library.');
-      setSelectedStudy((study) => study ? { ...study, chapters, updatedAt } : study);
-      setStudies((previous) => previous.map((study) => study.id === selectedStudy.id ? { ...study, chapters, updatedAt } : study));
-      setError('');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save the chapter title.');
-    }
+  function studyActions(study: StudyRecord): SheetAction[] {
+    return [
+      { label: 'Rename', onSelect: () => setRenaming({ study }) },
+      { label: 'Export as PGN', onSelect: () => downloadPgn(study.chapters.map((chapter) => chapter.pgn.trim()).join('\n\n'), `${fileSlug(study.title)}.pgn`) },
+      { label: 'Delete', danger: true, onSelect: () => void attempt(() => deleteStudy(study), 'Could not delete the study.') },
+    ];
   }
 
-  async function deleteSelectedStudy() {
-    if (!selectedStudy?.id) return;
-    if (!window.confirm(`Delete “${selectedStudy.title}” and all its chapters?`)) return;
-    try {
-      await db.studies.delete(selectedStudy.id);
-      setStudies((previous) => previous.filter((study) => study.id !== selectedStudy.id));
-      setSelectedStudy(null);
-      setActiveChapterId(null);
-      setError('');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not delete the study.');
-    }
+  function chapterActions(study: StudyRecord, chapter: StudyChapter): SheetAction[] {
+    return [
+      { label: 'Rename', onSelect: () => setRenaming({ study, chapter }) },
+      { label: 'Export as PGN', onSelect: () => downloadPgn(chapter.pgn, `${fileSlug(chapterTitle(chapter))}.pgn`) },
+    ];
   }
 
-  if (loading) {
-    return <main className="screen catalog-loading"><p className="eyebrow">LOCAL STUDY LIBRARY</p><h1>Study</h1><p>Opening studies on this device…</p></main>;
-  }
+  const sheets = <>
+    {held && ('database' in held
+      ? <ActionSheet title={held.database.name} actions={[{ label: 'Delete', danger: true, onSelect: () => void deletePgnDatabase(held.database) }]} onClose={() => setHeld(null)} />
+      : <ActionSheet title={held.chapter ? chapterTitle(held.chapter) : held.study.title} actions={held.chapter ? chapterActions(held.study, held.chapter) : studyActions(held.study)} onClose={() => setHeld(null)} />)}
+    {renaming && <NameSheet
+      title={renaming.chapter ? 'Rename chapter' : 'Rename study'}
+      value={renaming.chapter ? chapterTitle(renaming.chapter) : renaming.study.title}
+      onSave={(title) => void attempt(() => rename(renaming.study, title, renaming.chapter?.id), 'Could not save the name.')}
+      onClose={() => setRenaming(null)}
+    />}
+  </>;
+  const errorMessage = error && <p className="error-message" role="alert">{error}</p>;
+
+  if (loading) return <main className="screen stack"><h1>Library</h1><p className="lead">Opening your studies…</p></main>;
 
   if (selectedStudy && activeChapter) {
+    return <>
+      <AnalysisBoardView
+        key={activeChapter.id}
+        game={gameFromChapter(activeChapter)}
+        title={chapterTitle(activeChapter)}
+        backLabel="Chapters"
+        onBack={() => { setActiveChapterId(null); setError(''); }}
+        onSpar={(fen, color) => onSpar(fen, `${selectedStudy.title} · ${chapterTitle(activeChapter)}`, color)}
+        onPersist={(game) => persistChapter(selectedStudy, activeChapter.id, game)}
+        menuActions={[{ label: 'Rename', onSelect: () => setRenaming({ study: selectedStudy, chapter: activeChapter }) }]}
+      />
+      {errorMessage}
+      {sheets}
+    </>;
+  }
+
+  if (selectedStudy) {
     return (
-      <>
-        <AnalysisBoardView
-          game={gameFromChapter(activeChapter)}
-          gameSessionKey={`${selectedStudy.id}-${activeChapter.id}`}
-          onChoosePositionForSparring={onChooseSparringPosition
-            ? (fen) => onChooseSparringPosition(fen, `${selectedStudy.title} · ${activeChapter.title || activeChapter.event || 'Chapter'}`)
-            : undefined}
-          onBack={() => { setSelectedStudy(null); setActiveChapterId(null); setError(''); setMessage(''); }}
-          onOpenGames={() => { setSelectedStudy(null); setActiveChapterId(null); setError(''); setMessage(''); }}
-          onPersist={persistChapter}
-          navigationLabel="Study library"
-          headingLabel="STUDY"
-          studyWorkspace={{
-            id: selectedStudy.id!,
-            title: selectedStudy.title,
-            chapterId: activeChapter.id,
-            chapterTitle: activeChapter.title || activeChapter.event || 'Chapter',
-            chapters: selectedStudy.chapters.map((chapter, index) => ({
-              id: chapter.id,
-              title: chapter.title || chapter.event || `Chapter ${index + 1}`,
-              white: chapter.white,
-              black: chapter.black,
-              result: chapter.result,
-              date: chapter.date,
-              pgn: chapter.pgn,
-            })),
-            onStudyTitleChange: updateStudyTitle,
-            onChapterTitleChange: updateChapterTitle,
-            onSelectChapter: setActiveChapterId,
-            onDeleteStudy: () => void deleteSelectedStudy(),
-            onExportStudy: () => downloadPgn(selectedStudy.chapters.map((chapter) => chapter.pgn.trim()).join('\n\n'), `${fileSlug(selectedStudy.title)}.pgn`),
-            onAddNewChapter: addBlankChapter,
-            onAddChapters: appendPgnToStudy,
-          }}
-        />
-        {error && <p className="error-message analysis-study-message" role="alert">{error}</p>}
-      </>
+      <main className="screen stack">
+        <div className="screen-top">
+          <button type="button" className="back-link" onClick={goHome}>‹ Library</button>
+          <MoreMenu title="This study" actions={[
+            studyActions(selectedStudy)[0],
+            { label: 'Add an empty chapter', onSelect: () => void attempt(() => addBlankChapter(selectedStudy), 'Could not create a new chapter.') },
+            { label: 'Paste chapters from a PGN', onSelect: () => setSheet('chapters') },
+            ...studyActions(selectedStudy).slice(1),
+          ]} />
+        </div>
+        <h1>{selectedStudy.title}</h1>
+        {selectedStudy.tags.length > 0 && <p className="note">{selectedStudy.tags.join(', ')}</p>}
+        {backToSpar && <p className="lead">Open a chapter and go to the position you want.</p>}
+        {errorMessage}
+        <ul className="row-list">
+          {selectedStudy.chapters.map((chapter, index) => <li key={chapter.id}>
+            <HoldButton className="row-button" onClick={() => setActiveChapterId(chapter.id)} onHold={() => setHeld({ study: selectedStudy, chapter })}>
+              <MiniBoard {...previews[index]} />
+              <span className="row-copy"><strong>{chapterTitle(chapter)}</strong>{chapter.result !== '*' && <small>{chapter.white} vs {chapter.black}, {chapter.result}</small>}</span>
+              <span className="row-chevron" aria-hidden="true">›</span>
+            </HoldButton>
+          </li>)}
+        </ul>
+        <p className="note">Hold a chapter to rename or export it.</p>
+        {sheet === 'chapters' && <PasteSheet title="Paste chapters" submitLabel="Add chapters" onSubmit={pasteChapters} onClose={() => setSheet(null)} />}
+        {sheets}
+      </main>
     );
   }
 
@@ -490,85 +531,15 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
   const visibleDatabaseGameIds = visibleDatabaseGames.flatMap((game) => game.id === undefined ? [] : [game.id]);
   const allVisibleGamesSelected = visibleDatabaseGameIds.length > 0 && visibleDatabaseGameIds.every((id) => selectedGameIds.includes(id));
 
-  return (
-    <main className="screen games-screen study-screen">
-      <header className="screen-heading">
-        <div><p className="eyebrow">YOUR CHESS LIBRARY</p><h1>Study</h1><p className="heading-note">{studies.length} {studies.length === 1 ? 'study' : 'studies'} · {pgnDatabases.length} {pgnDatabases.length === 1 ? 'database' : 'databases'}</p></div>
-        {libraryView === 'studies'
-          ? <button className="primary-button study-new-button" onClick={() => void createBlankStudy()}><span className="button-plus">+</span> New study</button>
-          : <><input ref={databaseFileRef} type="file" accept=".pgn,.txt,text/plain" hidden onChange={(event) => void handleFile(event.target.files?.[0], true)} /><button className="primary-button study-new-button" onClick={() => databaseFileRef.current?.click()} disabled={busy}><span className="button-plus">+</span> Import database</button></>}
-      </header>
-
-      <div className="study-library-tabs" role="group" aria-label="Study library views">
-        <button className={libraryView === 'studies' ? 'active' : ''} aria-pressed={libraryView === 'studies'} onClick={() => { setLibraryView('studies'); setSelectedDatabaseId(null); }}>Studies <span>{studies.length}</span></button>
-        <button className={libraryView === 'databases' ? 'active' : ''} aria-pressed={libraryView === 'databases'} onClick={() => { setLibraryView('databases'); setSelectedDatabaseId(null); }}>Databases <span>{pgnDatabases.length}</span></button>
-      </div>
-      {onChooseSparringPosition && <p className="muted-copy">Choose a study, navigate to the position you want, then select “Choose this position for Sparring” on the board.</p>}
-
-      {libraryView === 'studies' ? <>
-        <section className="import-section study-import-section" aria-label="Import games into a study">
-          <input ref={fileRef} type="file" accept=".pgn,.txt,text/plain" hidden onChange={(event) => void handleFile(event.target.files?.[0])} />
-          <button className="primary-button import-file" onClick={() => fileRef.current?.click()} disabled={busy}><span className="button-plus">+</span> Import PGN</button>
-          <details className="paste-panel">
-            <summary>Paste PGN instead</summary>
-            <textarea ref={pgnRef} rows={6} placeholder={'[Event "Casual game"]\n[White "Player one"]\n[Black "Player two"]\n\n1. e4 e5 ...'} aria-label="Paste PGN text" />
-            <button className="secondary-button" onClick={() => void handleImport(pgnRef.current?.value || '')} disabled={busy}>Add to study library</button>
-          </details>
-          {pendingImport && <section className="study-replace" aria-label="Replace an earlier copy">
-            <h2>You already have “{pendingImport.existing.title}”</h2>
-            {pendingImport.onlyInLibrary.length ? <>
-              <p>Replacing it removes these, which aren’t in the new file. Add any you want to keep to your study on Lichess first.</p>
-              <ul>{pendingImport.onlyInLibrary.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}</ul>
-              {pendingImport.onlyInLibrary.length > 8 && <p>And {pendingImport.onlyInLibrary.length - 8} more.</p>}
-            </> : <p>Every line in the app’s copy is also in the new file.</p>}
-            <p>Comments you changed in the app are replaced too. Your practice progress is kept.</p>
-            <button type="button" className="primary-button" onClick={() => void replaceStudy(pendingImport)} disabled={busy}>Replace it</button>
-            <div>
-              <button type="button" className="secondary-button" onClick={() => void keepBoth(pendingImport)} disabled={busy}>Keep both</button>
-              <button type="button" className="secondary-button" onClick={() => setPendingImport(null)} disabled={busy}>Cancel</button>
-            </div>
-          </section>}
-          {importProgress && <p className="muted-copy" role="status">Saving games: {importProgress.completed.toLocaleString()} of {importProgress.total.toLocaleString()}</p>}
-          {error && <p className="error-message" role="alert">{error}</p>}
-          {message && <p className="success-message" role="status">{message}</p>}
-          <p className="muted-copy study-import-note">PGNs with 64 or more games are saved as databases for browsing.</p>
-        </section>
-
-        <div className="list-toolbar"><h2>Saved studies</h2></div>
-        {studies.length ? (
-          <ul className="study-list">
-            {studies.map((study) => {
-              const firstGame = study.chapters[0];
-              return (
-                <li className="study-row" key={study.id}>
-                  <button className="study-open" onClick={() => { setSelectedStudy(study); setActiveChapterId(study.chapters[0]?.id || null); setError(''); setMessage(''); }}>
-                    <span className="game-result">{resultMark(firstGame?.result || '*')}</span>
-                    <span className="game-copy">
-                      <span className="study-title">{study.title}</span>
-                      <span className="game-players">{firstGame ? <>{firstGame.white} <span>vs</span> {firstGame.black}</> : 'No games yet'}{firstGame && <b>{firstGame.result}</b>}</span>
-                      <span className="game-meta">{studyDate(study)}<span className="meta-separator">·</span>{study.chapters.length} {study.chapters.length === 1 ? 'game' : 'games'}</span>
-                      {!!study.tags.length && <span className="study-tags">{study.tags.map((tag) => <i key={tag}>{tag}</i>)}</span>}
-                    </span>
-                    <span className="open-chevron" aria-hidden="true">›</span>
-                  </button>
-                  <button className="study-row-export" onClick={() => downloadPgn(study.chapters.map((chapter) => chapter.pgn.trim()).join('\n\n'), `${fileSlug(study.title)}.pgn`)} aria-label={`Export ${study.title} as PGN`}>↓</button>
-                  <button className="study-row-delete" onClick={() => {
-                    if (study.id !== undefined && window.confirm(`Delete “${study.title}” and all its chapters?`)) {
-                      void db.studies.delete(study.id).then(() => setStudies((previous) => previous.filter((item) => item.id !== study.id))).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not delete the study.'));
-                    }
-                  }} aria-label={`Delete ${study.title}`}>×</button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : <p className="empty-guidance">Import a PGN or create a study to begin your library.</p>}
-      </> : selectedDatabase ? <>
-        <button className="back-link" onClick={() => setSelectedDatabaseId(null)}>‹ PGN databases</button>
-        {message && <p className="success-message" role="status">{message}</p>}
-        <header className="database-browser-heading">
-          <div><h2>{selectedDatabase.name}</h2><p className="heading-note">{selectedDatabase.gameCount.toLocaleString()} games</p></div>
-          <button className="study-row-delete" onClick={() => void deletePgnDatabase(selectedDatabase)} aria-label={`Delete ${selectedDatabase.name}`}>×</button>
-        </header>
+  if (selectedDatabase) {
+    return (
+      <main className="screen stack">
+        <div className="screen-top">
+          <button type="button" className="back-link" onClick={goHome}>‹ Library</button>
+          <MoreMenu title="This collection" actions={[{ label: 'Delete', danger: true, onSelect: () => void deletePgnDatabase(selectedDatabase) }]} />
+        </div>
+        <h1>{selectedDatabase.name}</h1>
+        <p className="lead">{countOf(selectedDatabase.gameCount, 'game')}. Tick the ones you want in a study.</p>
         <label className="search-box database-search"><span className="search-mark" aria-hidden="true">⌕</span><input value={databaseSearch} onChange={(event) => { setDatabaseSearch(event.target.value); setDatabasePage(0); }} placeholder="Search players, event, opening, date" aria-label="Search database games" /></label>
         <div className="database-selection-toolbar">
           <button className="quiet-button" onClick={() => setSelectedGameIds((previous) => allVisibleGamesSelected ? previous.filter((id) => !visibleDatabaseGameIds.includes(id)) : [...new Set([...previous, ...visibleDatabaseGameIds])])} disabled={!visibleDatabaseGameIds.length}>{allVisibleGamesSelected ? 'Deselect page' : 'Select page'}</button>
@@ -579,7 +550,7 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
           <label><span>Add to</span><select value={targetStudyId} onChange={(event) => setTargetStudyId(event.target.value)}><option value="">New study</option>{studies.map((study) => <option value={study.id} key={study.id}>{study.title}</option>)}</select></label>
           <button className="primary-button" onClick={() => void addSelectedDatabaseGames()} disabled={busy}>{targetStudyId ? 'Add to study' : 'Create study'} ({selectedGameIds.length})</button>
         </div>}
-        {error && <p className="error-message" role="alert">{error}</p>}
+        {errorMessage}
         {databaseLoading ? <p className="empty-guidance">Opening database index…</p> : matchingDatabaseGames.length ? <>
           <ul className="database-game-list">
             {visibleDatabaseGames.map((game) => game.id === undefined ? null : <li className="database-game-row" key={game.id}>
@@ -590,19 +561,78 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
           </ul>
           <nav className="database-pagination" aria-label="Database pages"><span>{(databasePage * DATABASE_PAGE_SIZE + 1).toLocaleString()}–{Math.min((databasePage + 1) * DATABASE_PAGE_SIZE, matchingDatabaseGames.length).toLocaleString()} of {matchingDatabaseGames.length.toLocaleString()}</span><div><button className="secondary-button" onClick={() => setDatabasePage((page) => Math.max(0, page - 1))} disabled={databasePage === 0}>Previous</button><button className="secondary-button" onClick={() => setDatabasePage((page) => Math.min(databasePageCount - 1, page + 1))} disabled={databasePage >= databasePageCount - 1}>Next</button></div></nav>
         </> : <p className="empty-guidance">{databaseSearch ? 'No games match this search.' : 'This database has no games.'}</p>}
-      </> : <>
-        <section className="import-section database-import-section" aria-label="Import a PGN database">
-          <p className="heading-note">Keep large PGN collections here and browse their games without loading them into a Study.</p>
-          {importProgress && <p className="muted-copy" role="status">Saving games: {importProgress.completed.toLocaleString()} of {importProgress.total.toLocaleString()}</p>}
-          {error && <p className="error-message" role="alert">{error}</p>}
-          {message && <p className="success-message" role="status">{message}</p>}
+      </main>
+    );
+  }
+
+  return (
+    <main className="screen stack">
+      {backToSpar ? <button type="button" className="back-link" onClick={backToSpar}>‹ Spar</button> : null}
+      <div className="title-row">
+        <h1>{backToSpar ? 'Pick a study' : 'Library'}</h1>
+        {!backToSpar && <MoreMenu title="Library" actions={[
+          { label: 'Open a blank board', onSelect: () => onOpenTool('board') },
+          { label: 'Set up a position', onSelect: () => onOpenTool('setup') },
+          { label: 'Back up or restore', detail: 'Single games and puzzle reviews', onSelect: () => onOpenTool('backup') },
+        ]} />}
+      </div>
+      <input ref={fileRef} type="file" accept=".pgn,.txt,text/plain" hidden onChange={(event) => void handleFile(event.target.files?.[0])} />
+      <input ref={databaseFileRef} type="file" accept=".pgn,.txt,text/plain" hidden onChange={(event) => void handleFile(event.target.files?.[0], true)} />
+      {pendingImport && <section className="study-replace" aria-label="Replace an earlier copy">
+        <h2>You already have “{pendingImport.existing.title}”</h2>
+        {pendingImport.onlyInLibrary.length ? <>
+          <p>Replacing it removes these, which aren’t in the new file. Add any you want to keep to your study on Lichess first.</p>
+          <ul>{pendingImport.onlyInLibrary.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}</ul>
+          {pendingImport.onlyInLibrary.length > 8 && <p>And {pendingImport.onlyInLibrary.length - 8} more.</p>}
+        </> : <p>Every line in the app’s copy is also in the new file.</p>}
+        <p>Comments you changed in the app are replaced too. Your practice progress is kept.</p>
+        <button type="button" className="primary-button" onClick={() => void replaceStudy(pendingImport)} disabled={busy}>Replace it</button>
+        <div>
+          <button type="button" className="secondary-button" onClick={() => void keepBoth(pendingImport)} disabled={busy}>Keep both</button>
+          <button type="button" className="secondary-button" onClick={() => setPendingImport(null)} disabled={busy}>Cancel</button>
+        </div>
+      </section>}
+      {importProgress && <p className="lead" role="status">Saving {importProgress.completed.toLocaleString()} of {importProgress.total.toLocaleString()} games…</p>}
+      {errorMessage}
+      {message && <p className="success-message" role="status">{message}</p>}
+      {studies.length ? <ul className="row-list">
+        {studies.map((study) => <li key={study.id}>
+          <HoldButton className="row-button" onClick={() => showStudy(study)} onHold={() => setHeld({ study })}>
+            <span className="row-copy"><strong>{study.title}</strong><small>{countOf(study.chapters.length, 'chapter')}</small></span>
+            <span className="row-chevron" aria-hidden="true">›</span>
+          </HoldButton>
+        </li>)}
+      </ul> : <p className="lead">Add a PGN, such as a study exported from Lichess.</p>}
+      {!backToSpar && <>
+        {pgnDatabases.length > 0 && <section className="list-section">
+          <h2>Big collections</h2>
+          <ul className="row-list">
+            {pgnDatabases.map((database) => <li key={database.id}>
+              <HoldButton className="row-button" onClick={() => { setSelectedDatabaseId(database.id ?? null); setError(''); setMessage(''); }} onHold={() => setHeld({ database })}>
+                <span className="row-copy"><strong>{database.name}</strong><small>{countOf(database.gameCount, 'game')} to search</small></span>
+                <span className="row-chevron" aria-hidden="true">›</span>
+              </HoldButton>
+            </li>)}
+          </ul>
+        </section>}
+        <section className="list-section">
+          <h2>Not in a study</h2>
+          <ul className="row-list"><li><button type="button" className="row-button" onClick={() => onOpenTool('games')}>
+            <span className="row-copy"><strong>Single games</strong><small>{singleGames ? countOf(singleGames, 'game') : 'None yet'}</small></span>
+            <span className="row-chevron" aria-hidden="true">›</span>
+          </button></li></ul>
         </section>
-        <div className="list-toolbar"><h2>PGN databases</h2></div>
-        {pgnDatabases.length ? <ul className="database-list">{pgnDatabases.map((database) => <li className="database-row" key={database.id}>
-          <button onClick={() => { setSelectedDatabaseId(database.id ?? null); setError(''); setMessage(''); }}><span className="database-title">{database.name}</span><span className="game-meta">{database.gameCount.toLocaleString()} games<span className="meta-separator">·</span>Added {new Date(database.importedAt).toLocaleDateString()}</span></button>
-          <button className="study-row-delete" onClick={() => void deletePgnDatabase(database)} aria-label={`Delete ${database.name}`}>×</button>
-        </li>)}</ul> : <p className="empty-guidance">No PGN databases yet. Import a large PGN from the Studies view or use Import database above.</p>}
+        <button type="button" className="primary-button wide" onClick={() => setSheet('add')} disabled={busy}>{busy ? 'Adding…' : 'Add games'}</button>
+        {studies.length > 0 && <p className="note">Hold a study to rename, export or delete it.</p>}
       </>}
+      {sheet === 'add' && <ActionSheet title="Add games" onClose={() => setSheet(null)} actions={[
+        { label: 'Choose a PGN file', detail: `${LARGE_PGN_GAME_COUNT} games or more become a collection`, onSelect: () => fileRef.current?.click() },
+        { label: 'Paste a PGN', onSelect: () => setSheet('paste') },
+        { label: 'Start an empty study', onSelect: () => void attempt(() => createStudy('Untitled study', [], [blankChapter('Chapter 1')]), 'Could not create a study.') },
+        { label: 'Add a file as a collection', detail: 'To search, whatever its size', onSelect: () => databaseFileRef.current?.click() },
+      ]} />}
+      {sheet === 'paste' && <PasteSheet title="Paste a PGN" submitLabel="Add games" onSubmit={pasteGames} onClose={() => setSheet(null)} />}
+      {sheets}
     </main>
   );
 }

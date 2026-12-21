@@ -5,11 +5,11 @@ interface BottomTabsProps {
   onChange: (tab: AppTab) => void;
 }
 
-const tabs: { id: AppTab; label: string; mark: string }[] = [
-  { id: 'today', label: 'Today', mark: '01' },
-  { id: 'puzzles', label: 'Puzzles', mark: '02' },
-  { id: 'spar', label: 'Spar', mark: '03' },
-  { id: 'library', label: 'Library', mark: '04' },
+const tabs: { id: AppTab; label: string }[] = [
+  { id: 'today', label: 'Today' },
+  { id: 'puzzles', label: 'Puzzles' },
+  { id: 'spar', label: 'Spar' },
+  { id: 'library', label: 'Library' },
 ];
 
 export default function BottomTabs({ active, onChange }: BottomTabsProps) {
@@ -22,7 +22,6 @@ export default function BottomTabs({ active, onChange }: BottomTabsProps) {
           onClick={() => onChange(tab.id)}
           aria-current={active === tab.id ? 'page' : undefined}
         >
-          <span className="tab-mark">{tab.mark}</span>
           <span>{tab.label}</span>
         </button>
       ))}

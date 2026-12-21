@@ -88,7 +88,8 @@ export interface PuzzleAttempt {
   timeMs: number;
   mistakes: number;
   date: string;
-  mode: 'solve' | 'woodpecker';
+  /** 'missed' is a second go at a missed puzzle, from Today. */
+  mode: 'solve' | 'woodpecker' | 'missed';
   setId?: number;
   cycle?: number;
 }
@@ -116,7 +117,10 @@ export interface PuzzleStudySettings {
   dailyNewLimit: number;
   newCountDate: string;
   newCount: number;
+  /** From when a highest rating was typed in. Only read to choose where the slider starts. */
   puzzleRatingMaximum?: number;
+  /** The rating chosen on the slider. Puzzles come from a little below it to a little above. */
+  puzzleRating?: number;
 }
 
 export interface WoodpeckerCycle {

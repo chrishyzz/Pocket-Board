@@ -4,12 +4,14 @@ import { makeSan } from 'chessops/san';
 import { makeUci, parseUci } from 'chessops/util';
 import type { Color, Move } from 'chessops/types';
 import type { Key } from 'chessground/types';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PuzzleRecord } from '../db';
 import { Rating } from 'ts-fsrs';
 import type { PuzzleReviewGrade } from '../lib/puzzleReviews';
 import { formatPuzzleCategory, sortPuzzleThemes } from '../lib/puzzleCategories';
 import ChessBoard from './ChessBoard';
+import MoveLine from './MoveLine';
+import { MoreMenu, type SheetAction } from './Sheet';
 
 interface PositionFrame {
   fen: string;
@@ -25,7 +27,17 @@ interface SolvedResult {
 
 interface PuzzleSolverProps {
   puzzle: PuzzleRecord;
+  backLabel: string;
+  onBack: () => void;
+  /** Where this puzzle sits in a set or a review, shown at the top. */
   progress?: string;
+  /** Beside the title until the puzzle is finished. */
+  detail?: string;
+  solvedTitle?: string;
+  /** Shown once the puzzle is finished. */
+  note?: ReactNode;
+  menuActions?: SheetAction[];
+  menuNote?: string;
   nextLabel: string;
   canContinue?: boolean;
   onSolved: (result: SolvedResult) => void;
@@ -78,7 +90,7 @@ function formatTime(milliseconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue = true, onSolved, onFailed, reviewGrade, onGradeChange, onMistake, onNext, onViewInAnalysis }: PuzzleSolverProps) {
+export default function PuzzleSolver({ puzzle, backLabel, onBack, progress, detail, solvedTitle = 'Solved', note, menuActions = [], menuNote, nextLabel, canContinue = true, onSolved, onFailed, reviewGrade, onGradeChange, onMistake, onNext, onViewInAnalysis }: PuzzleSolverProps) {
   const parsed = useMemo(() => {
     try {
       return { value: parsePuzzle(puzzle), error: '' };
@@ -141,7 +153,7 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
   }, [feedback, moveIndex, parsedFrames, parsedMoves, parsedStartedColor, playBothSides]);
 
   if (!parsedValue) {
-    return <section className="puzzle-error" role="alert"><h2>Couldn't start puzzle</h2><p>{parsed.error}</p></section>;
+    return <main className="screen stack puzzle-session"><button type="button" className="back-link" onClick={onBack}>‹ {backLabel}</button><h1>Couldn’t start puzzle</h1><p className="error-message" role="alert">{parsed.error}</p></main>;
   }
 
   const { frames, moves, sanMoves } = parsedValue;
@@ -187,43 +199,33 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
   const frame = frames[solutionFrameIndex ?? moveIndex];
   const expectedUci = moveIndex < moves.length ? makeUci(moves[moveIndex]) : '';
   const hint = hintLevel > 0 && expectedUci
-    ? hintLevel === 1 ? `Hint: move the piece on ${expectedUci.slice(0, 2)}.` : `Hint: ${expectedUci.slice(0, 2)} to ${expectedUci.slice(2, 4)}.`
+    ? hintLevel === 1 ? `Move the piece on ${expectedUci.slice(0, 2)}.` : `${expectedUci.slice(0, 2)} to ${expectedUci.slice(2, 4)}.`
     : '';
-  const hintLabel = hintLevel === 0 ? 'Hint' : hintLevel === 1 ? 'Reveal move' : 'Hint shown';
-  const boardIsActive = feedback !== 'solved' && feedback !== 'failed' && solutionFrameIndex === null && !autoPlaying;
+  const finished = feedback === 'solved' || feedback === 'failed';
+  const boardIsActive = !finished && solutionFrameIndex === null && !autoPlaying;
+  const sideToFind = (playBothSides ? frame.turn : startedColor) === 'white' ? 'White' : 'Black';
+  const status = feedback === 'wrong' ? (countedMistake ? 'Not that move. Try again.' : 'That isn’t the reply. Try again, it doesn’t count.')
+    : feedback === 'correct' ? 'Good. Keep going.'
+      : hint;
+  const time = formatTime(elapsedMs);
+  const summary = mistakes ? `${time}, ${mistakes} ${mistakes === 1 ? 'mistake' : 'mistakes'}` : `${time}, no mistakes`;
+  const details = [`Rated ${puzzle.rating}`, ...sortPuzzleThemes(puzzle.themes).map((theme) => formatPuzzleCategory(theme).toLowerCase()), ...puzzle.openingTags.map(formatPuzzleCategory)].join(', ');
 
   return (
-    <section className="puzzle-session">
-      <div className="puzzle-session-heading">
-        <div>
-          {progress && <p className="puzzle-progress">{progress}</p>}
-          <h2>Puzzle</h2>
-        </div>
-        <span className="puzzle-rating">{puzzle.rating}</span>
+    <main className="screen stack puzzle-session">
+      <div className="screen-top">
+        <button type="button" className="back-link" onClick={onBack}>‹ {backLabel}</button>
+        {progress && <span>{progress}</span>}
+        {!finished && <MoreMenu title="This puzzle" note={menuNote} actions={[
+          { label: playBothSides ? 'Stop playing both sides' : 'Play both sides', detail: playBothSides ? 'The replies play themselves' : 'Find the replies as well', onSelect: () => setPlayBothSides((enabled) => !enabled) },
+          ...(onViewInAnalysis ? [{ label: 'Open in analysis', onSelect: () => onViewInAnalysis(frames[1].fen) }] : []),
+          ...menuActions,
+        ]} />}
       </div>
-      <div className="puzzle-category-tags">
-        <span className="puzzle-category-label">Themes</span>
-        {sortPuzzleThemes(puzzle.themes).map((theme) => <span className="puzzle-category-tag" key={theme}>{formatPuzzleCategory(theme)}</span>)}
-        {puzzle.openingTags.length > 0 && <>
-          <span className="puzzle-category-label">Opening</span>
-          {puzzle.openingTags.map((tag) => <span className="puzzle-category-tag" key={tag}>{formatPuzzleCategory(tag)}</span>)}
-        </>}
-      </div>
-      <div className="puzzle-source-meta">
-        <span>Rating deviation ±{puzzle.ratingDeviation}</span>
-        <span>Popularity {puzzle.popularity}</span>
-        <span>{puzzle.nbPlays.toLocaleString()} plays</span>
-        {puzzle.dailyDate !== undefined && <span>Daily · {new Date(puzzle.dailyDate).toLocaleDateString()}</span>}
-        <a href={puzzle.gameUrl} target="_blank" rel="noreferrer">Source game ↗</a>
-      </div>
-      <div className={`puzzle-feedback${feedback ? ` ${feedback}` : ''}`} role="status" aria-live="polite">
-        {feedback === 'wrong' && (countedMistake ? 'Not that move. Try again.' : 'Try the expected move. No mistake counted for this side.')}
-        {feedback === 'correct' && 'Good. Keep going.'}
-        {feedback === 'solved' && 'Puzzle solved'}
-        {feedback === 'failed' && 'Puzzle not solved. Click a move below to review the solution.'}
-        {!feedback && autoPlaying && 'Opponent is making a move…'}
-        {!feedback && !autoPlaying && `Find the best move for ${playBothSides ? (frame.turn === 'white' ? 'White' : 'Black') : (startedColor === 'white' ? 'White' : 'Black')}`}
-      </div>
+      <header className="title-row">
+        <h1>{feedback === 'solved' ? solvedTitle : feedback === 'failed' ? 'The solution' : `${sideToFind} to move`}</h1>
+        <span>{feedback === 'solved' ? summary : !finished && detail}</span>
+      </header>
       <ChessBoard
         fen={frame.fen}
         turnColor={frame.turn}
@@ -234,50 +236,32 @@ export default function PuzzleSolver({ puzzle, progress, nextLabel, canContinue 
         positionKey={resetKey}
         onMove={handleMove}
       />
-      {hint && feedback !== 'failed' && <p className="puzzle-hint" role="status">{hint}</p>}
-      <div className="puzzle-solving-actions">
-        <button type="button" className={`puzzle-mode-toggle${playBothSides ? ' active' : ''}`} aria-pressed={playBothSides} onClick={() => setPlayBothSides((enabled) => !enabled)} disabled={feedback === 'solved' || feedback === 'failed'}>
-          {playBothSides ? '✓ ' : ''}Play both sides
-        </button>
-        <button type="button" className="puzzle-hint-button" onClick={() => setHintLevel((level) => Math.min(level + 1, 2))} disabled={hintLevel >= 2 || moveIndex >= moves.length || autoPlaying || feedback === 'wrong' || feedback === 'solved' || feedback === 'failed'}>
-          {hintLabel}
-        </button>
-        {(feedback === null || feedback === 'correct' || feedback === 'wrong') && onFailed && <button type="button" className="puzzle-give-up" onClick={reportFailed}>Give up</button>}
-      </div>
-      {feedback === 'failed' && (
-        <section className="puzzle-solution" aria-label="Puzzle solution">
-          <div className="puzzle-solution-heading">
-            <strong>Solution PGN</strong>
-            <span>Click a move to inspect the position</span>
-          </div>
-          <div className="puzzle-solution-notation">
-            <button type="button" className={solutionFrameIndex === 0 ? 'selected' : ''} onClick={() => setSolutionFrameIndex(0)}>Start</button>
-            {moves.map((move, index) => {
-              const setup = parseFen(frames[index].fen).unwrap();
-              const prefix = `${setup.fullmoves}${setup.turn === 'white' ? '.' : '...'}`;
-              return (
-                <span className="puzzle-notation-move" key={`${makeUci(move)}-${index}`}>
-                  <small>{prefix}</small>
-                  <button type="button" className={solutionFrameIndex === index + 1 ? 'selected' : ''} aria-current={solutionFrameIndex === index + 1 ? 'step' : undefined} onClick={() => setSolutionFrameIndex(index + 1)}>{sanMoves[index]}</button>
-                </span>
-              );
-            })}
-          </div>
-          {solutionFrameIndex !== null && <button type="button" className="puzzle-solution-return" onClick={() => setSolutionFrameIndex(null)}>Return to puzzle position</button>}
-        </section>
-      )}
-      <div className="puzzle-session-footer">
-        <div className="puzzle-stat"><span>Time</span><strong>{formatTime(elapsedMs)}</strong></div>
-        <div className="puzzle-stat"><span>Mistakes</span><strong>{mistakes}</strong></div>
-      </div>
-      {feedback === 'solved' && onGradeChange && reviewGrade !== undefined && <div className="review-grade-picker" role="group" aria-label="Rate this review"><span>Rate this review</span><div>{[
-        { value: Rating.Again, label: 'Again' },
-        { value: Rating.Hard, label: 'Hard' },
-        { value: Rating.Good, label: 'Good' },
-        { value: Rating.Easy, label: 'Easy' },
-      ].map((option) => <button key={option.value} disabled={!canContinue} className={reviewGrade === option.value ? 'selected' : ''} aria-pressed={reviewGrade === option.value} onClick={() => onGradeChange(option.value)}>{option.label}</button>)}</div></div>}
-      {(feedback === 'solved' || feedback === 'failed') && <button className="primary-button puzzle-next" onClick={onNext} disabled={!canContinue}>{canContinue ? nextLabel : 'Saving review…'}<span>›</span></button>}
-      {onViewInAnalysis && <button type="button" className="secondary-button puzzle-analysis-button" onClick={() => onViewInAnalysis(frames[1].fen)}>View in analysis</button>}
-    </section>
+      {!finished && <>
+        <p className={`status-line${feedback === 'wrong' ? ' wrong' : ''}`} role="status">{status}</p>
+        <div className={onFailed ? 'button-pair' : 'stack'}>
+          <button type="button" className="secondary-button" onClick={() => setHintLevel((level) => Math.min(level + 1, 2))} disabled={hintLevel >= 2 || moveIndex >= moves.length || autoPlaying || feedback === 'wrong'}>{hintLevel === 0 ? 'Hint' : 'Show the move'}</button>
+          {onFailed && <button type="button" className="secondary-button" onClick={reportFailed}>Show solution</button>}
+        </div>
+      </>}
+      {finished && <>
+        <MoveLine startFen={frames[0].fen} moves={sanMoves.map((san) => ({ san }))} step={solutionFrameIndex ?? moveIndex} onSelect={setSolutionFrameIndex} />
+        {feedback === 'solved' && onGradeChange && reviewGrade !== undefined && <div className="field" role="group" aria-label="How was it?"><span>How was it?</span><div className="choice-row four">{[
+          { value: Rating.Again, label: 'Again' },
+          { value: Rating.Hard, label: 'Hard' },
+          { value: Rating.Good, label: 'Good' },
+          { value: Rating.Easy, label: 'Easy' },
+        ].map((option) => <button type="button" key={option.value} disabled={!canContinue} className={reviewGrade === option.value ? 'active' : ''} aria-pressed={reviewGrade === option.value} onClick={() => onGradeChange(option.value)}>{option.label}</button>)}</div></div>}
+        {note && <p className="note" role="status">{note}</p>}
+        <div className={onViewInAnalysis ? 'button-pair with-main' : 'stack'}>
+          {onViewInAnalysis && <button type="button" className="secondary-button" onClick={() => onViewInAnalysis(frames[1].fen)}>Analyse</button>}
+          <button type="button" className="primary-button" onClick={onNext} disabled={!canContinue}>{canContinue ? nextLabel : 'Saving…'}</button>
+        </div>
+        <div className="puzzle-details">
+          <span>{details}</span>
+          <a href={puzzle.gameUrl} target="_blank" rel="noreferrer">Game ↗</a>
+        </div>
+        {puzzle.dailyDate !== undefined && <p className="note">Daily puzzle, {new Date(puzzle.dailyDate).toLocaleDateString()}</p>}
+      </>}
+    </main>
   );
 }

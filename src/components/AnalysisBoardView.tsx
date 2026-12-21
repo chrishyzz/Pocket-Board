@@ -1,6 +1,7 @@
 import { kingCastlesTo, makeSquare, parseSquare, parseUci } from 'chessops/util';
 import { makeSan } from 'chessops/san';
 import { INITIAL_FEN } from 'chessops/fen';
+import type { Color } from 'chessops/types';
 import type { Key } from 'chessground/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { db, type StoredGame, type StudyChapter, type StudyRecord } from '../db';
@@ -25,38 +26,23 @@ import {
   type MoveTree,
   type MoveTreeNode,
 } from '../lib/moveTree';
-import AnalysisMoveList from './AnalysisMoveList';
+import AnalysisMoveList, { moveLabel } from './AnalysisMoveList';
 import ChessBoard from './ChessBoard';
+import HoldButton from './HoldButton';
 import MoveAnnotationPanel from './MoveAnnotationPanel';
+import Sheet, { ActionSheet, MoreMenu, type SheetAction } from './Sheet';
 
 interface AnalysisBoardViewProps {
   game: StoredGame;
-  onBack: () => void;
-  onOpenGames?: () => void;
-  onSetupPosition?: (fen: string) => void;
-  onChoosePositionForSparring?: (fen: string) => void;
-  onGameChange?: (game: StoredGame) => void;
-  onPersist?: (game: StoredGame) => Promise<void>;
-  navigationLabel?: string;
-  headingLabel?: string;
-  studyWorkspace?: StudyWorkspace;
-  gameSessionKey?: string;
-  initialEngineEnabled?: boolean;
-}
-
-interface StudyWorkspace {
-  id: number;
   title: string;
-  chapterId: string;
-  chapterTitle: string;
-  chapters: { id: string; title: string; white: string; black: string; result: string; date: string; pgn: string }[];
-  onStudyTitleChange: (title: string) => Promise<void>;
-  onChapterTitleChange: (title: string) => Promise<void>;
-  onSelectChapter: (chapterId: string) => void;
-  onDeleteStudy: () => void;
-  onExportStudy: () => void;
-  onAddNewChapter: () => Promise<void>;
-  onAddChapters: (pgn: string) => Promise<void>;
+  backLabel: string;
+  onBack: () => void;
+  onSpar: (fen: string, color: Color) => void;
+  onSetupPosition?: (fen: string) => void;
+  onGameChange?: (game: StoredGame) => void;
+  /** Saves a chapter back to its study. Without it, the game can be added to a study instead. */
+  onPersist?: (game: StoredGame) => Promise<void>;
+  menuActions?: SheetAction[];
 }
 
 function findParent(parent: MoveTreeNode, target: MoveTreeNode): MoveTreeNode | undefined {
@@ -125,58 +111,40 @@ function downloadPgn(pgn: string, filename: string) {
 
 export default function AnalysisBoardView({
   game,
+  title,
+  backLabel,
   onBack,
-  onOpenGames = onBack,
+  onSpar,
   onSetupPosition,
-  onChoosePositionForSparring,
   onGameChange,
   onPersist,
-  navigationLabel = 'Games',
-  headingLabel = 'ANALYSIS',
-  studyWorkspace,
-  gameSessionKey,
-  initialEngineEnabled = false,
+  menuActions = [],
 }: AnalysisBoardViewProps) {
   const parsed = useMemo(() => treeFor(game.pgn), [game.pgn]);
   const [tree, setTree] = useState<MoveTree | null>(parsed.tree);
   const [current, setCurrent] = useState<MoveTreeNode | null>(parsed.tree?.root || null);
   const [flipped, setFlipped] = useState(game.headers.Orientation === 'black');
-  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [saveState, setSaveState] = useState<'saved' | 'error'>('saved');
   const [moveError, setMoveError] = useState('');
-  const [engineEnabled, setEngineEnabled] = useState(initialEngineEnabled);
+  const [engineEnabled, setEngineEnabled] = useState(false);
   const [engineDepth, setEngineDepth] = useState(10);
   const [engineLinesCount, setEngineLinesCount] = useState(3);
   const [engineResults, setEngineResults] = useState<EngineResult[]>([]);
   const [engineError, setEngineError] = useState('');
   const [promotionRequest, setPromotionRequest] = useState<{ from: string; to: string } | null>(null);
   const [boardRevision, setBoardRevision] = useState(0);
-  const [studyPickerOpen, setStudyPickerOpen] = useState(false);
+  const [openSheet, setOpenSheet] = useState<'note' | 'details' | 'engine' | 'study' | null>(null);
+  const [heldMove, setHeldMove] = useState<{ node: MoveTreeNode; parent: MoveTreeNode; index: number } | null>(null);
   const [availableStudies, setAvailableStudies] = useState<StudyRecord[]>([]);
   const [selectedStudyId, setSelectedStudyId] = useState('');
   const [newStudyTitle, setNewStudyTitle] = useState('');
   const [studyActionError, setStudyActionError] = useState('');
   const [studyActionMessage, setStudyActionMessage] = useState('');
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
-  const chapterPgnRef = useRef<HTMLTextAreaElement>(null);
-  const gameSessionRef = useRef(gameSessionKey);
-  const [chapterImportError, setChapterImportError] = useState('');
-  const [chapterImporting, setChapterImporting] = useState(false);
-
-  useEffect(() => {
-    if (!gameSessionKey || gameSessionRef.current === gameSessionKey) return;
-    gameSessionRef.current = gameSessionKey;
-    setTree(parsed.tree);
-    setCurrent(parsed.tree?.root || null);
-    setFlipped(game.headers.Orientation === 'black');
-    setBoardRevision((revision) => revision + 1);
-    setSaveState('saved');
-    setMoveError('');
-  }, [gameSessionKey]);
-
   if (!tree || !current) {
     return (
-      <main className="screen analysis-board-screen">
-        <button className="back-link" onClick={onBack}>‹ {navigationLabel}</button>
+      <main className="screen stack">
+        <button type="button" className="back-link" onClick={onBack}>‹ {backLabel}</button>
         <h1>Unable to open game</h1>
         <p className="error-message">{parsed.error}</p>
       </main>
@@ -268,7 +236,6 @@ export default function AnalysisBoardView({
     };
     onGameChange?.(updatedGame);
     if (!onPersist && game.id === undefined) return;
-    setSaveState('saving');
     saveQueue.current = saveQueue.current
       .catch(() => undefined)
       .then(async () => {
@@ -417,7 +384,7 @@ export default function AnalysisBoardView({
       setAvailableStudies(savedStudies);
       setSelectedStudyId(savedStudies[0]?.id?.toString() || '');
       setNewStudyTitle(game.event && game.event !== 'Analysis' ? game.event : `${game.white} vs ${game.black}`);
-      setStudyPickerOpen(true);
+      setOpenSheet('study');
     } catch (reason) {
       setStudyActionError(reason instanceof Error ? reason.message : 'Could not open the study library.');
     }
@@ -454,7 +421,7 @@ export default function AnalysisBoardView({
         await db.studies.add({ title, tags: [], createdAt: now, updatedAt: now, chapters: [chapter] });
         setStudyActionMessage(`Created “${title}” and added this game.`);
       }
-      setStudyPickerOpen(false);
+      setOpenSheet(null);
     } catch (reason) {
       setStudyActionError(reason instanceof Error ? reason.message : 'Could not add this game to a study.');
     }
@@ -479,200 +446,115 @@ export default function AnalysisBoardView({
   };
   const displayedHeaders = [...new Set([...Object.keys(headerLabels), ...Object.keys(activeTree.headers)])];
 
-  async function importChapterText() {
-    if (!studyWorkspace || !chapterPgnRef.current) return;
-    setChapterImporting(true);
-    setChapterImportError('');
-    try {
-      await studyWorkspace.onAddChapters(chapterPgnRef.current.value);
-      chapterPgnRef.current.value = '';
-    } catch (reason) {
-      setChapterImportError(reason instanceof Error ? reason.message : 'Could not add PGN chapters.');
-    } finally {
-      setChapterImporting(false);
-    }
-  }
-
-  async function addNewChapter() {
-    if (!studyWorkspace) return;
-    setChapterImporting(true);
-    setChapterImportError('');
-    try {
-      await studyWorkspace.onAddNewChapter();
-    } catch (reason) {
-      setChapterImportError(reason instanceof Error ? reason.message : 'Could not create a new chapter.');
-    } finally {
-      setChapterImporting(false);
-    }
-  }
+  const note = splitComment(activeNode.comment).text;
+  const orientation: Color = flipped ? 'black' : 'white';
+  const players = !onPersist && (game.white !== 'White' || game.black !== 'Black') ? `${game.white} vs ${game.black}, ${game.result}` : '';
 
   return (
-    <main className="screen analysis-board-screen">
-      {studyWorkspace && <section className="study-workspace-header" aria-label="Study details">
-        <div className="study-workspace-field study-title-field">
-          <label htmlFor={`study-title-${studyWorkspace.id}`}>Study</label>
-          <input
-            id={`study-title-${studyWorkspace.id}`}
-            key={`study-title-${studyWorkspace.id}`}
-            defaultValue={studyWorkspace.title}
-            aria-label="Study title"
-            onBlur={(event) => {
-              const title = event.currentTarget.value.trim();
-              if (title && title !== studyWorkspace.title) void studyWorkspace.onStudyTitleChange(title);
-              else if (!title) event.currentTarget.value = studyWorkspace.title;
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur();
-            }}
+    <main className="screen stack">
+      <div className="screen-top">
+        <button type="button" className="back-link" onClick={onBack}>‹ {backLabel}</button>
+        <MoreMenu title="This board" note="Hold ‹ or › for the first or last move. Hold a move for its options." actions={[
+          { label: 'Flip the board', onSelect: () => setFlipped((value) => !value) },
+          ...menuActions,
+          ...(onPersist ? [] : [{ label: 'Add to a study', onSelect: () => void openStudyPicker() }]),
+          { label: 'Export as PGN', onSelect: exportPgn },
+          ...(onSetupPosition ? [{ label: 'Set up a position', onSelect: () => onSetupPosition(activeNode.fen) }] : []),
+          { label: 'Game details', detail: 'Players, date, result, opening', onSelect: () => setOpenSheet('details') },
+          { label: 'Engine settings', detail: `Depth ${engineDepth}, ${engineLinesCount} ${engineLinesCount === 1 ? 'line' : 'lines'}`, onSelect: () => setOpenSheet('engine') },
+          { label: 'Clear all moves', danger: true, onSelect: resetToStart },
+        ]} />
+      </div>
+      <header>
+        <h1>{title}</h1>
+        {players && <p className="note">{players}</p>}
+      </header>
+      {saveState === 'error' && <p className="error-message" role="alert">Could not save changes</p>}
+      <div className="analysis-board-area">
+        <div className={`analysis-engine-board${engineEnabled ? ' engine-active' : ''}`}>
+          {engineEnabled && <aside className="eval-bar" aria-label={`Evaluation ${formatEngineScore(bestResult)}`}><div className="eval-track"><span style={{ height: `${100 - whiteScorePercent(bestResult)}%` }} /></div><strong>{formatEngineScore(bestResult)}</strong></aside>}
+          <ChessBoard
+            fen={activeNode.fen}
+            turnColor={position.turn}
+            orientation={orientation}
+            lastMove={lastMove}
+            destinations={destinations}
+            bestMoves={engineEnabled ? engineArrows : commentShapes}
+            positionKey={boardRevision}
+            annotation={moveAnnotation}
+            autoCastle
+            movable
+            onMove={handleBoardMove}
           />
+          {promotionRequest && <div className="promotion-backdrop board-promotion-backdrop"><section className="promotion-picker" role="dialog" aria-modal="true" aria-label="Choose promotion piece"><h2>Promote pawn</h2><div>{(['queen', 'rook', 'bishop', 'knight'] as const).map((role) => <button key={role} onClick={() => choosePromotion(role)}>{role}</button>)}</div><button className="quiet-button" onClick={() => { setPromotionRequest(null); setBoardRevision((revision) => revision + 1); }}>Cancel</button></section></div>}
         </div>
-        <div className="study-workspace-field chapter-title-field">
-          <label htmlFor={`chapter-title-${studyWorkspace.chapterId}`}>Current chapter</label>
-          <input
-            id={`chapter-title-${studyWorkspace.chapterId}`}
-            key={`chapter-title-${studyWorkspace.chapterId}`}
-            defaultValue={studyWorkspace.chapterTitle}
-            aria-label="Current chapter title"
-            onBlur={(event) => {
-              const title = event.currentTarget.value.trim();
-              if (title && title !== studyWorkspace.chapterTitle) void studyWorkspace.onChapterTitleChange(title);
-              else if (!title) event.currentTarget.value = studyWorkspace.chapterTitle;
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur();
-            }}
-          />
+        <div className="board-nav">
+          <HoldButton aria-label="Previous move" onClick={goPrevious} onHold={() => setCurrent(activeTree.root)} disabled={activeNode === activeTree.root}>‹</HoldButton>
+          <strong>{moveLabel(activeNode)}</strong>
+          <HoldButton aria-label="Next move" onClick={goNext} onHold={goLast} disabled={!activeNode.children.length}>›</HoldButton>
+          <span>Engine</span>
+          <button type="button" className={`switch${engineEnabled ? ' on' : ''}`} role="switch" aria-checked={engineEnabled} aria-label="Engine" onClick={() => setEngineEnabled((enabled) => !enabled)}><span /></button>
         </div>
+      </div>
+      {moveError && <p className="error-message" role="alert">{moveError}</p>}
+      {engineError && <p className="error-message" role="alert">{engineError}</p>}
+      {studyActionMessage && <p className="success-message" role="status">{studyActionMessage}</p>}
+      {studyActionError && openSheet !== 'study' && <p className="error-message" role="alert">{studyActionError}</p>}
+      {engineEnabled && <section className="engine-lines" aria-label="Engine lines">
+        {engineResults.map((result) => <button type="button" className="engine-line" key={result.line} aria-label={`Add line ${result.line} to the moves`} onClick={() => addEngineLine(result.pv)}><strong>{formatEngineScore(result)}</strong><span>{principalVariationSan(position, result.pv)}</span></button>)}
+        <p className="note">{engineResults.length ? 'Tap a line to add it.' : 'Thinking…'}</p>
       </section>}
-      <div className="analysis-board-toolbar">
-        <button className="back-link" onClick={onOpenGames}>‹ {navigationLabel}</button>
-        <div className="analysis-toolbar-actions">
-          {studyWorkspace && <>
-            <button className="analysis-toolbar-button" onClick={studyWorkspace.onExportStudy}>Export study</button>
-            <button className="analysis-toolbar-button study-delete-button" onClick={studyWorkspace.onDeleteStudy}>Delete study</button>
-          </>}
-          <button className="analysis-toolbar-button" onClick={() => onSetupPosition?.(activeNode.fen)}>Set up position</button>
-          {onChoosePositionForSparring && <button className="analysis-toolbar-button" onClick={() => onChoosePositionForSparring(activeNode.fen)}>Choose this position for Sparring</button>}
-          <button className="analysis-toolbar-button reset-analysis" onClick={resetToStart}>Reset</button>
-          {!studyWorkspace && <button className="analysis-toolbar-button add-to-study-button" onClick={() => void openStudyPicker()}>Add to study</button>}
-          <button className="secondary-button analysis-export" onClick={exportPgn}>Export PGN <span>↓</span></button>
+      {note && <blockquote className="daily-quote">{note}</blockquote>}
+      <div className="button-pair">
+        <button type="button" className="secondary-button" onClick={() => setOpenSheet('note')}>{note ? 'Edit note' : 'Add a note'}</button>
+        <button type="button" className="primary-button" onClick={() => onSpar(activeNode.fen, orientation)}>Spar from here</button>
+      </div>
+      <AnalysisMoveList root={activeTree.root} current={activeNode} onSelect={setCurrent} onHold={(node, parent, index) => setHeldMove({ node, parent, index })} />
+
+      {heldMove && <ActionSheet title={moveLabel(heldMove.node)} onClose={() => setHeldMove(null)} actions={[
+        { label: 'Edit note', onSelect: () => { setCurrent(heldMove.node); setOpenSheet('note'); } },
+        ...(heldMove.index > 0 ? [
+          { label: 'Make main line', onSelect: () => handlePromote(heldMove.parent, heldMove.index) },
+          { label: 'Delete variation', danger: true, onSelect: () => handleDelete(heldMove.parent, heldMove.index) },
+        ] : []),
+      ]} />}
+      {openSheet === 'note' && <Sheet title={activeNode.move ? `Note on ${moveLabel(activeNode)}` : 'Note on the start'} onClose={() => setOpenSheet(null)}>
+        <MoveAnnotationPanel node={activeNode} onComment={handleComment} onSymbol={handleSymbol} />
+      </Sheet>}
+      {openSheet === 'engine' && <Sheet title="Engine" onClose={() => setOpenSheet(null)}>
+        <div className="stack">
+          <label className="field inline"><span>Depth</span><select className="text-input" value={engineDepth} onChange={(event) => setEngineDepth(Number(event.target.value))}>{[8, 10, 12, 15, 18, 20].map((depth) => <option value={depth} key={depth}>{depth}</option>)}</select></label>
+          <label className="field inline"><span>Lines</span><select className="text-input" value={engineLinesCount} onChange={(event) => setEngineLinesCount(Number(event.target.value))}>{[1, 2, 3].map((count) => <option value={count} key={count}>{count}</option>)}</select></label>
         </div>
-      </div>
-      {!studyWorkspace && <header className="analysis-game-heading">
-        <p className="eyebrow">{headingLabel}</p>
-        <h1>{game.event}</h1>
-        <p>{game.white} <span>vs</span> {game.black} <b>{game.result}</b></p>
-      </header>}
-      <div className="analysis-save-status" role="status">{saveState === 'saving' ? 'Saving changes…' : saveState === 'error' ? 'Could not save changes' : 'Saved locally'}</div>
-      <div className="analysis-layout">
-        <section className="analysis-board-column" aria-label="Analysis board">
-          <section className="engine-controls">
-            <div className="engine-toggle-copy"><strong>Engine</strong><small>{engineEnabled ? 'On' : 'Off'} · Stockfish on this device</small></div>
-            <button className={`switch${engineEnabled ? ' on' : ''}`} role="switch" aria-checked={engineEnabled} aria-label="Toggle Stockfish analysis" onClick={() => setEngineEnabled((enabled) => !enabled)}><span /></button>
-            <label className="engine-setting"><span>Depth</span><select value={engineDepth} onChange={(event) => setEngineDepth(Number(event.target.value))} disabled={!engineEnabled}>{[8, 10, 12, 15, 18, 20].map((depth) => <option value={depth} key={depth}>{depth}</option>)}</select></label>
-            <label className="engine-setting"><span>Lines</span><select value={engineLinesCount} onChange={(event) => setEngineLinesCount(Number(event.target.value))} disabled={!engineEnabled}>{[1, 2, 3].map((count) => <option value={count} key={count}>{count}</option>)}</select></label>
-          </section>
-          {engineError && <p className="error-message engine-error" role="alert">{engineError}</p>}
-          <div className={`analysis-engine-board${engineEnabled ? ' engine-active' : ''}`}>
-            {engineEnabled && <aside className="eval-bar" aria-label={`Evaluation ${formatEngineScore(bestResult)}`}><div className="eval-track"><span style={{ height: `${100 - whiteScorePercent(bestResult)}%` }} /></div><strong>{formatEngineScore(bestResult)}</strong></aside>}
-            <ChessBoard
-              fen={activeNode.fen}
-              turnColor={position.turn}
-              orientation={flipped ? 'black' : 'white'}
-              lastMove={lastMove}
-              destinations={destinations}
-              bestMoves={engineEnabled ? engineArrows : commentShapes}
-              positionKey={boardRevision}
-              annotation={moveAnnotation}
-              autoCastle
-              movable
-              onMove={handleBoardMove}
-            />
-            {promotionRequest && <div className="promotion-backdrop board-promotion-backdrop"><section className="promotion-picker" role="dialog" aria-modal="true" aria-label="Choose promotion piece"><h2>Promote pawn</h2><div>{(['queen', 'rook', 'bishop', 'knight'] as const).map((role) => <button key={role} onClick={() => choosePromotion(role)}>{role}</button>)}</div><button className="quiet-button" onClick={() => { setPromotionRequest(null); setBoardRevision((revision) => revision + 1); }}>Cancel</button></section></div>}
-          </div>
-          {moveError && <p className="error-message analysis-move-error" role="alert">{moveError}</p>}
-          <div className="analysis-board-controls">
-            <button aria-label="First move" title="First move" onClick={() => setCurrent(activeTree.root)}>⇤</button>
-            <button aria-label="Previous move" title="Previous move" onClick={goPrevious} disabled={activeNode === activeTree.root}>‹</button>
-            <span>{activeNode.move?.san || 'Start'} <small>· {activeNode.fen.split(' ')[5]}</small></span>
-            <button aria-label="Next move" title="Next move" onClick={goNext} disabled={!activeNode.children.length}>›</button>
-            <button aria-label="Last move" title="Last move" onClick={goLast}>⇥</button>
-            <button className="flip-analysis-board" onClick={() => setFlipped((value) => !value)}>Flip</button>
-          </div>
-          <MoveAnnotationPanel node={activeNode} onComment={handleComment} onSymbol={handleSymbol} />
-        </section>
-        <aside className="analysis-sidebar" aria-label="Game notation and engine analysis">
-          {studyWorkspace && <section className="study-chapters-panel">
-            <div className="analysis-section-heading"><h2>Chapters</h2><span>{studyWorkspace.chapters.length}</span></div>
-            <ol className="study-workspace-chapters">
-              {studyWorkspace.chapters.map((chapter, index) => (
-                <li key={chapter.id} className={chapter.id === studyWorkspace.chapterId ? 'active' : ''}>
-                  <button onClick={() => studyWorkspace.onSelectChapter(chapter.id)} aria-current={chapter.id === studyWorkspace.chapterId ? 'page' : undefined}>
-                    <span className="study-chapter-number">{index + 1}</span>
-                    <span className="study-chapter-copy"><strong>{chapter.title}</strong><small>{chapter.white} vs {chapter.black} · {chapter.result}</small></span>
-                    <span className="open-chevron" aria-hidden="true">›</span>
-                  </button>
-                  <button className="study-chapter-export" onClick={() => downloadPgn(chapter.pgn, `study-chapter-${index + 1}.pgn`)} aria-label={`Export ${chapter.title} as PGN`}>↓</button>
-                </li>
-              ))}
-            </ol>
-            <div className="study-chapter-import">
-              <button className="secondary-button" onClick={() => void addNewChapter()} disabled={chapterImporting}>Add new chapter</button>
-              <details className="paste-panel">
-                <summary>Import PGN chapters</summary>
-                <textarea ref={chapterPgnRef} rows={4} aria-label="Paste PGN games to add as chapters" placeholder={'[Event "Casual game"]\n[White "Player one"]\n[Black "Player two"]\n\n1. e4 e5 ...'} />
-                <button className="secondary-button" onClick={() => void importChapterText()} disabled={chapterImporting}>Add chapters</button>
-              </details>
-              {chapterImportError && <p className="error-message" role="alert">{chapterImportError}</p>}
-            </div>
-          </section>}
-          <AnalysisMoveList root={activeTree.root} current={activeNode} onSelect={setCurrent} onPromote={handlePromote} onDelete={handleDelete} />
-          {engineEnabled && <section className="engine-lines">
-            <div className="analysis-section-heading"><h2>Engine lines</h2><span>{bestResult ? `Depth ${bestResult.depth}` : 'Thinking…'}</span></div>
-            <div className="engine-arrow-legend"><span><i className="priority-one" /> Best</span><span><i className="priority-two" /> 2nd</span><span><i className="priority-three" /> 3rd</span></div>
-            {engineResults.map((result) => <button className="engine-line" key={result.line} onClick={() => addEngineLine(result.pv)}><small className={`engine-priority engine-priority-${result.line}`}>{result.line}</small><strong>{formatEngineScore(result)}</strong><span>{principalVariationSan(position, result.pv)}</span><small>{result.depth}</small></button>)}
-            {engineResults.length === 0 && <p className="muted-copy">Stockfish is evaluating this position.</p>}
-          </section>}
-          <section className="analysis-headers">
-            <div className="analysis-section-heading"><h2>Game headers</h2><span>{Object.keys(activeTree.headers).length}</span></div>
-            <dl>{displayedHeaders.map((name) => {
-              const label = headerLabels[name] || name;
-              const inputId = `pgn-header-${name}`;
-              return <div key={name}>
-                <dt><label htmlFor={inputId}>{label}</label></dt>
-                <dd>{name === 'Result' ? <select
-                  id={inputId}
-                  value={activeTree.headers.Result || '*'}
-                  aria-label={`${label} PGN header`}
-                  onChange={(event) => updateHeader(name, event.target.value)}
-                >
-                  {activeTree.headers.Result && !['1-0', '0-1', '1/2-1/2', '*'].includes(activeTree.headers.Result) && <option value={activeTree.headers.Result}>{activeTree.headers.Result}</option>}
-                  {['1-0', '0-1', '1/2-1/2', '*'].map((result) => <option value={result} key={result}>{result}</option>)}
-                </select> : <input
-                  id={inputId}
-                  defaultValue={activeTree.headers[name] || ''}
-                  aria-label={`${label} PGN header`}
-                  onBlur={(event) => {
-                    if (event.currentTarget.value !== (activeTree.headers[name] || '')) updateHeader(name, event.currentTarget.value);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') event.currentTarget.blur();
-                  }}
-                />}</dd>
-              </div>;
-            })}</dl>
-          </section>
-        </aside>
-      </div>
-      {studyActionMessage && <p className="success-message analysis-study-message" role="status">{studyActionMessage}</p>}
-      {studyActionError && <p className="error-message analysis-study-message" role="alert">{studyActionError}</p>}
-      {studyPickerOpen && <div className="promotion-backdrop"><section className="promotion-picker study-picker" role="dialog" aria-modal="true" aria-labelledby="study-picker-title">
-        <h2 id="study-picker-title">Add game to a study</h2>
-        <label className="study-picker-field"><span>Existing study</span><select value={selectedStudyId} onChange={(event) => setSelectedStudyId(event.target.value)}><option value="">Create a new study</option>{availableStudies.map((study) => <option key={study.id} value={study.id}>{study.title} · {study.chapters.length} {study.chapters.length === 1 ? 'game' : 'games'}</option>)}</select></label>
-        {!selectedStudyId && <label className="study-picker-field"><span>New study title</span><input value={newStudyTitle} onChange={(event) => setNewStudyTitle(event.target.value)} /></label>}
-        {studyActionError && <p className="error-message" role="alert">{studyActionError}</p>}
-        <div className="study-picker-actions"><button className="secondary-button" onClick={() => setStudyPickerOpen(false)}>Cancel</button><button className="primary-button" onClick={() => void addCurrentGameToStudy()}>Add game</button></div>
-      </section></div>}
+      </Sheet>}
+      {openSheet === 'details' && <Sheet title="Game details" onClose={() => setOpenSheet(null)}>
+        <div className="stack">
+          {displayedHeaders.map((name) => <label className="field inline" key={name}>
+            <span>{headerLabels[name] || name}</span>
+            {name === 'Result' ? <select className="text-input" value={activeTree.headers.Result || '*'} onChange={(event) => updateHeader(name, event.target.value)}>
+              {activeTree.headers.Result && !['1-0', '0-1', '1/2-1/2', '*'].includes(activeTree.headers.Result) && <option value={activeTree.headers.Result}>{activeTree.headers.Result}</option>}
+              {['1-0', '0-1', '1/2-1/2', '*'].map((result) => <option value={result} key={result}>{result}</option>)}
+            </select> : <input
+              className="text-input"
+              defaultValue={activeTree.headers[name] || ''}
+              onBlur={(event) => {
+                if (event.currentTarget.value !== (activeTree.headers[name] || '')) updateHeader(name, event.currentTarget.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+              }}
+            />}
+          </label>)}
+        </div>
+      </Sheet>}
+      {openSheet === 'study' && <Sheet title="Add to a study" onClose={() => setOpenSheet(null)}>
+        <div className="stack">
+          <label className="field"><span>Study</span><select className="text-input" value={selectedStudyId} onChange={(event) => setSelectedStudyId(event.target.value)}><option value="">A new study</option>{availableStudies.map((study) => <option key={study.id} value={study.id}>{study.title}</option>)}</select></label>
+          {!selectedStudyId && <label className="field"><span>Name</span><input className="text-input" value={newStudyTitle} onChange={(event) => setNewStudyTitle(event.target.value)} /></label>}
+          {studyActionError && <p className="error-message" role="alert">{studyActionError}</p>}
+          <button type="button" className="primary-button wide" onClick={() => void addCurrentGameToStudy()}>Add game</button>
+        </div>
+      </Sheet>}
     </main>
   );
 }

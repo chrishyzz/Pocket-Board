@@ -9,15 +9,21 @@ import {
   recordPuzzleReview,
   reserveNewPuzzle,
   setDailyNewLimit,
-  setPuzzleRatingMaximum,
+  setPuzzleRating,
   type PuzzleReviewGrade,
 } from '../lib/puzzleReviews';
-import { DEFAULT_PUZZLE_RATING_MAXIMUM, getPuzzleRatingMaximum, puzzleMatchesCategories } from '../lib/puzzleCategories';
+import { DEFAULT_PUZZLE_RATING, formatPuzzleCategory, puzzleMatchesCategories, puzzleMatchesKind } from '../lib/puzzleCategories';
 import PuzzleCategoryFilters from './PuzzleCategoryFilters';
+import PuzzleRatingSlider from './PuzzleRatingSlider';
 import PuzzleSolver from './PuzzleSolver';
+import type { PuzzleMode } from './PuzzlesView';
+import Sheet from './Sheet';
 
 interface PuzzleSolveViewProps {
   puzzles: PuzzleRecord[];
+  mode: PuzzleMode;
+  active: boolean;
+  onModeChange: (mode: PuzzleMode) => void;
   onViewInAnalysis: (puzzle: PuzzleRecord) => void;
 }
 
@@ -25,18 +31,19 @@ function saveAttempt(attempt: Omit<PuzzleAttempt, 'id'>) {
   return db.attempts.add(attempt);
 }
 
-export default function PuzzleSolveView({ puzzles, onViewInAnalysis }: PuzzleSolveViewProps) {
+export default function PuzzleSolveView({ puzzles, mode, active, onModeChange, onViewInAnalysis }: PuzzleSolveViewProps) {
   const [theme, setTheme] = useState('any');
   const [openingTag, setOpeningTag] = useState('');
-  const [minRating, setMinRating] = useState(0);
-  const ratingMaximum = useMemo(() => getPuzzleRatingMaximum(puzzles), [puzzles]);
-  const [maxRating, setMaxRating] = useState(DEFAULT_PUZZLE_RATING_MAXIMUM);
+  const [rating, setRating] = useState(DEFAULT_PUZZLE_RATING);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [puzzle, setPuzzle] = useState<PuzzleRecord | null>(null);
   const [notice, setNotice] = useState('');
   const [reviewCards, setReviewCards] = useState<PuzzleReviewCard[]>([]);
   const [studySettings, setStudySettings] = useState<PuzzleStudySettings | null>(null);
   const [reviewQueue, setReviewQueue] = useState<string[]>([]);
   const [servingDue, setServingDue] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [activeIsDue, setActiveIsDue] = useState(false);
   const [reviewGrade, setReviewGrade] = useState<PuzzleReviewGrade | undefined>();
   const [reviewReady, setReviewReady] = useState(false);
@@ -46,20 +53,22 @@ export default function PuzzleSolveView({ puzzles, onViewInAnalysis }: PuzzleSol
   const completed = useRef(false);
   const startedAt = useRef(0);
   const reviewId = useRef<string | null>(null);
+  /** The choices the open puzzle was picked with. */
+  const pickedWith = useRef('');
   const puzzlesById = useMemo(() => new Map(puzzles.map((item) => [item.id, item])), [puzzles]);
   const availableReviewCards = useMemo(() => reviewCards.filter((card) => puzzlesById.has(card.puzzleId)), [reviewCards, puzzlesById]);
   const cardsById = useMemo(() => new Map(availableReviewCards.map((card) => [card.puzzleId, card])), [availableReviewCards]);
+  const choices = `${theme}|${openingTag}|${rating}`;
   const matches = useMemo(() => puzzles.filter((item) =>
-    puzzleMatchesCategories(item, { theme, openingTag, minRating, maxRating }),
-  ), [puzzles, theme, openingTag, minRating, maxRating]);
-  const matchingPuzzleIds = useMemo(() => new Set(matches.map((item) => item.id)), [matches]);
+    puzzleMatchesCategories(item, { theme, openingTag, rating }),
+  ), [puzzles, theme, openingTag, rating]);
   const stats = useMemo(() => calculatePuzzleReviewStats(availableReviewCards), [availableReviewCards]);
-  const matchingDueCount = useMemo(() => {
+  const dueCount = useMemo(() => {
     const now = Date.now();
     return availableReviewCards.filter((card) =>
-      matchingPuzzleIds.has(card.puzzleId) && card.dueAt.getTime() <= now,
+      card.dueAt.getTime() <= now && puzzleMatchesKind(puzzlesById.get(card.puzzleId)!, { theme, openingTag }),
     ).length;
-  }, [availableReviewCards, matchingPuzzleIds]);
+  }, [availableReviewCards, puzzlesById, theme, openingTag]);
   const dailyLimit = studySettings?.dailyNewLimit ?? 10;
   const dailyNewCount = studySettings?.newCount ?? 0;
 
@@ -67,20 +76,26 @@ export default function PuzzleSolveView({ puzzles, onViewInAnalysis }: PuzzleSol
     const [cards, settings] = await Promise.all([db.reviewCards.toArray(), getPuzzleStudySettings()]);
     setReviewCards(cards);
     setStudySettings(settings);
-    setMaxRating(settings.puzzleRatingMaximum ?? DEFAULT_PUZZLE_RATING_MAXIMUM);
   }, []);
 
   async function getAvailableDuePuzzles() {
     const due = await getDueReviewCards();
     return due.flatMap((card) => {
       const item = puzzlesById.get(card.puzzleId);
-      return item && matchingPuzzleIds.has(item.id) ? [item] : [];
+      return item && puzzleMatchesKind(item, { theme, openingTag }) ? [item] : [];
     });
   }
 
   useEffect(() => {
-    void refreshStudyData().finally(() => setLoadingStudy(false));
-  }, [refreshStudyData]);
+    void getPuzzleStudySettings()
+      .then((settings) => setRating(settings.puzzleRating ?? DEFAULT_PUZZLE_RATING))
+      .finally(() => setLoadingStudy(false));
+  }, []);
+
+  // Picks up a new day, and reviews done from Today.
+  useEffect(() => {
+    if (active && mode === 'home') void refreshStudyData();
+  }, [active, mode, refreshStudyData]);
 
   function activatePuzzle(nextPuzzle: PuzzleRecord, isDue: boolean) {
     setPuzzle(nextPuzzle);
@@ -89,15 +104,25 @@ export default function PuzzleSolveView({ puzzles, onViewInAnalysis }: PuzzleSol
     setReviewReady(false);
     reviewId.current = null;
     completed.current = false;
+    setFinished(false);
+    pickedWith.current = choices;
     mistakes.current = 0;
     startedAt.current = Date.now();
     setSolverKey((key) => key + 1);
     setNotice('');
+    onModeChange('solve');
+  }
+
+  function stopWith(message: string) {
+    setPuzzle(null);
+    setNotice(message);
+    onModeChange('home');
   }
 
   async function recordOutcome(solved: boolean, result: { timeMs: number; mistakes: number }) {
     if (!puzzle || completed.current) return;
     completed.current = true;
+    setFinished(true);
     const grade = autoGradePuzzle(solved, result.timeMs, result.mistakes);
     const record = await recordPuzzleReview({
       puzzleId: puzzle.id,
@@ -122,23 +147,9 @@ export default function PuzzleSolveView({ puzzles, onViewInAnalysis }: PuzzleSol
   }
 
   async function abandonActivePuzzle() {
-    if (!puzzle || completed.current) return;
+    // Leaving a puzzle untouched isn't getting it wrong.
+    if (!puzzle || completed.current || !mistakes.current) return;
     await recordOutcome(false, { timeMs: Date.now() - startedAt.current, mistakes: mistakes.current });
-  }
-
-  async function startDueReviews() {
-    await abandonActivePuzzle();
-    const duePuzzles = await getAvailableDuePuzzles();
-    if (!duePuzzles.length) {
-      setNotice('No due puzzles match the current filters.');
-      setPuzzle(null);
-      setServingDue(false);
-      setReviewQueue([]);
-      return;
-    }
-    setServingDue(true);
-    setReviewQueue(duePuzzles.slice(1).map((item) => item.id));
-    activatePuzzle(duePuzzles[0], true);
   }
 
   async function startNewPuzzle() {
@@ -146,13 +157,11 @@ export default function PuzzleSolveView({ puzzles, onViewInAnalysis }: PuzzleSol
     const seenIds = new Set(storedCards.map((card) => card.puzzleId));
     const unseen = matches.filter((item) => !seenIds.has(item.id));
     if (!unseen.length) {
-      setPuzzle(null);
-      setNotice('No new puzzles match these filters. Review due puzzles or change the filters.');
+      stopWith('No new puzzles match. Change the theme, opening or rating to find more.');
       return;
     }
     if (!await reserveNewPuzzle()) {
-      setPuzzle(null);
-      setNotice('You have reached today’s new-puzzle limit. You can still review due puzzles.');
+      stopWith('That’s all the new puzzles for today.');
       await refreshStudyData();
       return;
     }
@@ -163,7 +172,23 @@ export default function PuzzleSolveView({ puzzles, onViewInAnalysis }: PuzzleSol
     await refreshStudyData();
   }
 
-  async function chooseRandom() {
+  async function solve() {
+    if (puzzle && !completed.current && pickedWith.current === choices) {
+      onModeChange('solve');
+      return;
+    }
+    if (starting) return;
+    setStarting(true);
+    try {
+      await startNext();
+    } catch (reason) {
+      setNotice(reason instanceof Error ? reason.message : 'Could not start a puzzle.');
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function startNext() {
     await abandonActivePuzzle();
     const duePuzzles = await getAvailableDuePuzzles();
     if (duePuzzles.length) {
@@ -217,64 +242,59 @@ export default function PuzzleSolveView({ puzzles, onViewInAnalysis }: PuzzleSol
     setStudySettings(settings);
   }
 
-  async function handleRatingMaximumChange(maximum: number) {
-    setMaxRating(maximum);
+  async function handleRatingChange(next: number) {
+    setRating(next);
     try {
-      const settings = await setPuzzleRatingMaximum(maximum);
-      setStudySettings(settings);
+      await setPuzzleRating(next);
     } catch {
-      setNotice('Could not save the puzzle rating preference.');
+      setNotice('Could not save the puzzle rating.');
     }
   }
 
+  if (mode === 'solve' && puzzle) {
+    return <PuzzleSolver
+      key={`${puzzle.id}-${solverKey}`}
+      puzzle={puzzle}
+      backLabel="Puzzles"
+      onBack={() => onModeChange('home')}
+      progress={activeIsDue ? 'Review' : undefined}
+      note={notice}
+      nextLabel="Next puzzle"
+      canContinue={reviewReady}
+      reviewGrade={reviewGrade}
+      onGradeChange={(grade) => void handleGradeChange(grade)}
+      onSolved={(result) => void recordOutcome(true, result)}
+      onFailed={(result) => void recordOutcome(false, result)}
+      onMistake={() => { mistakes.current += 1; }}
+      onNext={() => void continueSession()}
+      onViewInAnalysis={(fen) => onViewInAnalysis({ ...puzzle, fen })}
+    />;
+  }
+  if (mode !== 'home') return null;
+
+  const newLeft = Math.max(0, dailyLimit - dailyNewCount);
+  const lead = dueCount ? `${dueCount} to review${newLeft ? ', then new ones' : ''}` : newLeft ? `${newLeft} new ${newLeft === 1 ? 'one' : 'ones'} today` : 'Done for today';
+  const kind = [theme === 'any' ? 'Any theme' : formatPuzzleCategory(theme), openingTag && formatPuzzleCategory(openingTag), `rated about ${rating}`].filter(Boolean).join(', ');
+  const carryOn = !!puzzle && !finished && pickedWith.current === choices;
+
   return (
-    <div className="puzzle-tab-panel">
-      <section className="puzzle-filter-panel">
-        <div className="puzzle-filter-heading">
-          <div><h2>Solve</h2></div>
-          <span className="catalog-count">{puzzles.length.toLocaleString()} positions</span>
-        </div>
-        <div className="filter-grid">
+    <>
+      <p className="lead">{loadingStudy || !studySettings ? 'Opening your puzzles…' : lead}</p>
+      <button type="button" className="primary-button wide" onClick={() => void solve()} disabled={loadingStudy || !studySettings}>{carryOn ? 'Carry on' : 'Solve'}</button>
+      {notice && <p className="note" role="status">{notice}</p>}
+      <div className="setting-row">
+        <strong>{kind}</strong>
+        <button type="button" className="text-button" aria-label="Change which puzzles" onClick={() => setOptionsOpen(true)} disabled={loadingStudy}>Change</button>
+      </div>
+      {optionsOpen && <Sheet title="Which puzzles?" onClose={() => setOptionsOpen(false)}>
+        <div className="stack">
           <PuzzleCategoryFilters puzzles={puzzles} theme={theme} openingTag={openingTag} onThemeChange={setTheme} onOpeningTagChange={setOpeningTag} />
-          <div className="rating-range">
-            <span>Rating</span>
-            <div>
-              <input aria-label="Minimum rating" type="number" min="0" max={ratingMaximum} step="100" value={minRating} onChange={(event) => setMinRating(Number(event.target.value))} />
-              <span>to</span>
-              <input aria-label="Maximum rating" type="number" min="0" max={ratingMaximum} step="100" value={maxRating} disabled={loadingStudy} onChange={(event) => void handleRatingMaximumChange(Number(event.target.value))} />
-            </div>
-          </div>
-          <label className="filter-field daily-limit-field"><span>New puzzles per day</span><input type="number" min="0" max="100" value={dailyLimit} onChange={(event) => void handleLimitChange(Number(event.target.value))} /></label>
+          <PuzzleRatingSlider value={rating} onChange={(next) => void handleRatingChange(next)} />
+          <p className="note">{matches.length.toLocaleString()} match. Reviews come back whatever their rating.</p>
+          <label className="field inline"><span>New each day</span><input className="text-input" type="number" inputMode="numeric" min="0" max="100" value={dailyLimit} onChange={(event) => void handleLimitChange(Number(event.target.value))} /></label>
+          {availableReviewCards.length > 0 && <p className="note">{stats.reviewsToday} reviewed today, {dailyNewCount} new. {stats.streakDays} {stats.streakDays === 1 ? 'day' : 'days'} in a row. {stats.retentionPercent}% remembered.</p>}
         </div>
-        <div className="solve-actions">
-          <button className="secondary-button review-due-button" onClick={() => void startDueReviews()} disabled={loadingStudy || matchingDueCount === 0}>Review due <span>{matchingDueCount}</span></button>
-          <button className="primary-button random-puzzle-button" onClick={() => void chooseRandom()} disabled={loadingStudy}><span aria-hidden="true">↻</span> Solve</button>
-        </div>
-        <div className="review-stats" aria-label="Puzzle review statistics">
-          <div><strong>{stats.reviewsToday}</strong><span>Reviews today</span></div>
-          <div><strong>{stats.dueCount}</strong><span>Due today</span></div>
-          <div><strong>{stats.streakDays}</strong><span>Day streak</span></div>
-          <div><strong>{stats.retentionPercent}%</strong><span>Retention</span></div>
-        </div>
-        <p className="new-limit-count">New today: {dailyNewCount} / {dailyLimit}</p>
-        {notice && <p className="puzzle-notice" role="status">{notice}</p>}
-      </section>
-      {puzzle ? (
-        <PuzzleSolver
-          key={`${puzzle.id}-${solverKey}`}
-          puzzle={puzzle}
-          progress={activeIsDue ? 'DUE REVIEW' : undefined}
-          nextLabel={servingDue && reviewQueue.length ? 'Next review' : 'Next puzzle'}
-          canContinue={reviewReady}
-          reviewGrade={reviewGrade}
-          onGradeChange={(grade) => void handleGradeChange(grade)}
-          onSolved={(result) => void recordOutcome(true, result)}
-          onFailed={(result) => void recordOutcome(false, result)}
-          onMistake={() => { mistakes.current += 1; }}
-          onNext={() => void continueSession()}
-          onViewInAnalysis={(fen) => onViewInAnalysis({ ...puzzle, fen })}
-        />
-      ) : null}
-    </div>
+      </Sheet>}
+    </>
   );
 }
