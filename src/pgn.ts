@@ -12,6 +12,19 @@ export function splitPgnGames(input: string): StoredGame[] {
   const blocks: string[] = [];
   let current: string[] = [];
   let seenMovetext = false;
+  let inComment = false;
+
+  // Returns what is left of a line once its comments are removed, following comments across lines.
+  const outsideComments = (line: string) => {
+    let rest = '';
+    for (const char of line) {
+      if (inComment) inComment = char !== '}';
+      else if (char === '{') inComment = true;
+      else if (char === ';') break;
+      else rest += char;
+    }
+    return rest.trim();
+  };
 
   const flush = () => {
     const block = current.join('\n').trim();
@@ -21,13 +34,12 @@ export function splitPgnGames(input: string): StoredGame[] {
   };
 
   for (const line of lines) {
-    const isHeader = headerPattern.test(line);
+    // An Event header always starts a game, so an unclosed comment can't swallow the rest of a file.
+    if (/^\s*\[Event\s+"/.test(line)) inComment = false;
+    const isHeader = !inComment && headerPattern.test(line);
     if (isHeader && seenMovetext) flush();
     current.push(line);
-    const content = line.trim();
-    if (content && !isHeader && !content.startsWith('{') && !content.startsWith(';') && !content.startsWith('%')) {
-      seenMovetext = true;
-    }
+    if (!isHeader && !line.startsWith('%') && outsideComments(line)) seenMovetext = true;
   }
   flush();
 

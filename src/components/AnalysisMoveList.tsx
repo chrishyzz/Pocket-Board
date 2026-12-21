@@ -1,4 +1,5 @@
 import { parseFen } from 'chessops/fen';
+import { splitComment } from '../lib/comments';
 import type { MoveTreeNode } from '../lib/moveTree';
 
 interface AnalysisMoveListProps {
@@ -18,12 +19,13 @@ function moveNumber(node: MoveTreeNode) {
 
 export default function AnalysisMoveList({ root, current, onSelect, onPromote, onDelete }: AnalysisMoveListProps) {
   function renderMove(node: MoveTreeNode, parent: MoveTreeNode, index: number, depth: number) {
+    const comment = splitComment(node.comment).text;
     return (
       <div className={`analysis-move-row${current === node ? ' current' : ''}`} key={`${node.move?.uci}-${index}-${depth}`} style={{ paddingInlineStart: `${depth * 14}px` }}>
         <button className="analysis-move-select" onClick={() => onSelect(node)}>
           <span className="analysis-move-number">{moveNumber(node)}</span>
           <strong>{node.move?.san}{node.symbols?.join('')}</strong>
-          {node.comment && <small>{node.comment}</small>}
+          {comment && <small>{comment}</small>}
         </button>
         <details className="analysis-move-menu">
           <summary aria-label={`Options for ${node.move?.san}`}>···</summary>

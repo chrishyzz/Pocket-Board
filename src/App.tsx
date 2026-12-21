@@ -1,51 +1,56 @@
-import { useEffect, useState } from 'react';
+import type { Color } from 'chessops/types';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import BottomTabs, { type AppTab } from './components/BottomTabs';
 import AnalysisView from './components/AnalysisView';
+import DailyView from './components/DailyView';
 import PuzzlesView, { type PuzzleSection } from './components/PuzzlesView';
 import StudyView from './components/StudyView';
 import { db, type PuzzleRecord } from './db';
 import { ensurePuzzleCatalog } from './puzzleData';
+
+const SparringView = lazy(() => import('./components/SparringView'));
 
 interface AnalysisPosition {
   fen: string;
   title: string;
 }
 
+type LibrarySection = 'studies' | 'analysis';
+
+const tabLabels: Record<AppTab, string> = { today: 'Today', puzzles: 'Puzzles', spar: 'Spar', library: 'Library' };
+
 export default function App() {
-  const [tab, setTab] = useState<AppTab>('puzzles');
+  const [tab, setTab] = useState<AppTab>('today');
   const [previousTab, setPreviousTab] = useState<AppTab | null>(null);
-  const [analysisMode, setAnalysisMode] = useState<'analysis' | 'sparring'>('analysis');
+  const [librarySection, setLibrarySection] = useState<LibrarySection>('studies');
   const [choosingStudyPosition, setChoosingStudyPosition] = useState(false);
-  const [studyPosition, setStudyPosition] = useState<{ fen: string; title: string } | null>(null);
+  const [sparringPosition, setSparringPosition] = useState<{ fen: string; title: string; color?: Color } | null>(null);
   const [section, setSection] = useState<PuzzleSection>('solve');
   const [analysisPosition, setAnalysisPosition] = useState<AnalysisPosition | null>(null);
   const [puzzles, setPuzzles] = useState<PuzzleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const showPuzzleView = tab === 'puzzles';
-  const tabLabels: Record<AppTab, string> = { puzzles: 'Puzzles', study: 'Study', analysis: 'Analysis' };
 
   function navigateToTab(nextTab: AppTab) {
     if (nextTab === tab) return;
     setPreviousTab(tab);
     setTab(nextTab);
-    if (tab === 'study' && choosingStudyPosition) setChoosingStudyPosition(false);
+    if (tab === 'library') setChoosingStudyPosition(false);
   }
 
   function goBack() {
     if (!previousTab) return;
     setTab(previousTab);
     setPreviousTab(null);
-    if (tab === 'study' && choosingStudyPosition) setChoosingStudyPosition(false);
+    if (tab === 'library') setChoosingStudyPosition(false);
     if (previousTab === 'puzzles') setAnalysisPosition(null);
   }
 
-  function choosePositionFromStudy(fen: string, title: string) {
-    setStudyPosition({ fen, title });
+  function sparFrom(fen: string, title: string, color?: Color) {
+    setSparringPosition({ fen, title, color });
     setChoosingStudyPosition(false);
-    setPreviousTab('study');
-    setAnalysisMode('sparring');
-    setTab('analysis');
+    setPreviousTab(tab);
+    setTab('spar');
   }
 
   useEffect(() => {
@@ -57,12 +62,21 @@ export default function App() {
   }, []);
 
   return (
-    <div className={`app-shell${tab !== 'puzzles' ? ' analysis-app-shell' : ''}`}>
+    <div className={`app-shell${tab === 'library' || tab === 'spar' ? ' analysis-app-shell' : ''}`}>
       <div className="topline"><span className="brand-mark">PB</span><span>POCKET BOARD</span><span className="offline-indicator"><i /> OFFLINE</span></div>
-      {previousTab && <div className="app-back-row">
+      {previousTab && tab !== 'today' && <div className="app-back-row">
         <button type="button" className="app-back-button" onClick={goBack}>‹ Back to {tabLabels[previousTab]}</button>
       </div>}
-      <div hidden={!showPuzzleView}>
+      <div hidden={tab !== 'today'}>
+        <DailyView
+          active={tab === 'today'}
+          onOpenPuzzles={() => navigateToTab('puzzles')}
+          onOpenSpar={() => navigateToTab('spar')}
+          onOpenLibrary={() => { setLibrarySection('studies'); navigateToTab('library'); }}
+          onSpar={sparFrom}
+        />
+      </div>
+      <div hidden={tab !== 'puzzles'}>
         {loading ? <main className="screen catalog-loading"><p className="eyebrow">LOCAL PUZZLE LIBRARY</p><h1>Puzzles</h1><p>Preparing positions on this device…</p></main>
           : loadError ? <main className="screen catalog-loading"><p className="eyebrow">LOCAL PUZZLE LIBRARY</p><h1>Puzzles</h1><p className="error-message" role="alert">{loadError}</p></main>
             : <PuzzlesView
@@ -72,24 +86,32 @@ export default function App() {
               onViewInAnalysis={(puzzle) => {
                 setPreviousTab('puzzles');
                 setAnalysisPosition({ fen: puzzle.fen, title: `Puzzle ${puzzle.id}` });
-                setAnalysisMode('analysis');
-                setTab('analysis');
+                setLibrarySection('analysis');
+                setTab('library');
               }}
             />}
       </div>
-      {tab === 'study' && <StudyView onChooseSparringPosition={choosingStudyPosition ? choosePositionFromStudy : undefined} />}
-      {(tab === 'analysis' || choosingStudyPosition) && <div hidden={tab !== 'analysis'}>
-        <AnalysisView
-          initialPosition={analysisPosition}
-          mode={analysisMode}
-          onModeChange={setAnalysisMode}
-          studyPosition={studyPosition}
-          onChooseFromStudies={() => {
-            setChoosingStudyPosition(true);
-            navigateToTab('study');
-          }}
-        />
+      {(tab === 'spar' || choosingStudyPosition) && <div hidden={tab !== 'spar'}>
+        <Suspense fallback={<main className="screen"><p className="muted-copy">Loading Sparring…</p></main>}>
+          <SparringView
+            studyPosition={sparringPosition}
+            onChooseFromStudies={() => {
+              setChoosingStudyPosition(true);
+              setLibrarySection('studies');
+              navigateToTab('library');
+            }}
+          />
+        </Suspense>
       </div>}
+      {tab === 'library' && <>
+        {!choosingStudyPosition && <nav className="analysis-mode-tabs" aria-label="Library sections">
+          <button type="button" className={librarySection === 'studies' ? 'active' : ''} aria-pressed={librarySection === 'studies'} onClick={() => setLibrarySection('studies')}>Studies</button>
+          <button type="button" className={librarySection === 'analysis' ? 'active' : ''} aria-pressed={librarySection === 'analysis'} onClick={() => setLibrarySection('analysis')}>Analysis board</button>
+        </nav>}
+        {librarySection === 'studies'
+          ? <StudyView onChooseSparringPosition={choosingStudyPosition ? sparFrom : undefined} />
+          : <AnalysisView initialPosition={analysisPosition} />}
+      </>}
       <BottomTabs active={tab} onChange={navigateToTab} />
     </div>
   );
