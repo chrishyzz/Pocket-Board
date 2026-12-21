@@ -24,6 +24,8 @@ import SetupExercise from './SetupExercise';
 
 interface DailyViewProps {
   active: boolean;
+  /** Changes when the person asks to return to the first screen. */
+  homeSignal: number;
   onOpenPuzzles: () => void;
   onOpenSpar: () => void;
   onOpenLibrary: () => void;
@@ -36,7 +38,7 @@ function isUsable(item: DailyItem, library: NotesLibrary) {
   return item.kind === 'setup' ? !!setupAt(library, item.positionKey) : !!notesAt(library, item.positionKey)?.lines.length;
 }
 
-export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLibrary, onSpar }: DailyViewProps) {
+export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpar, onOpenLibrary, onSpar }: DailyViewProps) {
   const [studies, setStudies] = useState<StudyRecord[]>([]);
   const [state, setState] = useState<DailyState | null>(null);
   const [screen, setScreen] = useState<Screen>({ name: 'home' });
@@ -74,6 +76,12 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
   useEffect(() => {
     if (active) void refresh();
   }, [active, refresh]);
+
+  useEffect(() => {
+    if (!homeSignal) return;
+    setScreen({ name: 'home' });
+    void refresh();
+  }, [homeSignal, refresh]);
 
   // A new day, or notes that no longer hold today's positions, gets a fresh five.
   useEffect(() => {

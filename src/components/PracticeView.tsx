@@ -206,7 +206,7 @@ export default function PracticeView({ studies, onBack, onSpar }: PracticeViewPr
     return (
       <main className="screen daily-screen">
         <div className="daily-progress">
-          <button type="button" className="back-link" onClick={() => setCurrent(null)}>Stop here</button>
+          <button type="button" className="back-link" onClick={onBack}>Stop here</button>
           <span>{active.title} · {left} to go</span>
         </div>
         <div className="daily-progress-bar" aria-hidden="true">{Array.from({ length: session.total }, (_, index) => <i key={index} className={index < filled ? 'filled' : ''} />)}</div>
