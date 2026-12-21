@@ -697,6 +697,18 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .daily-side span { padding-right: 6px; }
 .daily-side button { min-height: 46px; border: 1px solid #41464a; border-radius: 4px; background: #111417; color: #a7adab; cursor: pointer; font-size: 15px; }
 .daily-side button.active { border-color: var(--gold); background: #302a20; color: #e8dfcb; }
+.practice-open { display: flex; min-height: 58px; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.practice-open small { color: #a7adab; font-size: 13px; font-weight: 400; }
+.practice-chapters { margin: 0; padding: 0; list-style: none; }
+.practice-chapters li { border-top: 1px solid var(--line); }
+.practice-chapters button { display: flex; width: 100%; min-height: 64px; align-items: center; gap: 14px; padding: 8px 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
+.practice-result { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+.practice-result.right { color: var(--green); }
+.study-replace { display: grid; gap: 10px; margin-top: 16px; padding: 16px; border: 1px solid var(--gold); border-radius: 4px; }
+.study-replace h2, .study-replace p { margin: 0; overflow-wrap: anywhere; }
+.study-replace p, .study-replace li { color: #c9cac5; font-size: 14px; line-height: 1.45; }
+.study-replace ul { margin: 0; padding-left: 18px; }
+.study-replace > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .daily-takeaways { margin: 0; padding: 0; list-style: none; }
 .daily-takeaways li { padding: 12px 0 2px; border-top: 1px solid var(--line); }
 .daily-takeaways span { color: #a7adab; font-size: 13px; }

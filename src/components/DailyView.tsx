@@ -9,31 +9,36 @@ import {
   notesAt,
   numberedMove,
   pickDailyItems,
+  repertoireStudy,
   seenKey,
   setupAt,
   todayKey,
   type GameCheck,
   type NotesLibrary,
 } from '../lib/daily';
+import { loadPractice, PRACTICE_COUNT } from '../lib/practice';
 import MiniBoard from './MiniBoard';
 import NextMovesExercise from './NextMovesExercise';
+import PracticeView from './PracticeView';
 import SetupExercise from './SetupExercise';
 
 interface DailyViewProps {
   active: boolean;
+  /** Changes when the person asks to return to the first screen. */
+  homeSignal: number;
   onOpenPuzzles: () => void;
   onOpenSpar: () => void;
   onOpenLibrary: () => void;
   onSpar: (fen: string, title: string, color: Color) => void;
 }
 
-type Screen = { name: 'home' } | { name: 'exercise'; index: number } | { name: 'done' } | { name: 'check' } | { name: 'left'; game: GameCheck };
+type Screen = { name: 'home' } | { name: 'exercise'; index: number } | { name: 'done' } | { name: 'check' } | { name: 'left'; game: GameCheck } | { name: 'practice' };
 
 function isUsable(item: DailyItem, library: NotesLibrary) {
   return item.kind === 'setup' ? !!setupAt(library, item.positionKey) : !!notesAt(library, item.positionKey)?.lines.length;
 }
 
-export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLibrary, onSpar }: DailyViewProps) {
+export default function DailyView({ active, homeSignal, onOpenPuzzles, onOpenSpar, onOpenLibrary, onSpar }: DailyViewProps) {
   const [studies, setStudies] = useState<StudyRecord[]>([]);
   const [state, setState] = useState<DailyState | null>(null);
   const [screen, setScreen] = useState<Screen>({ name: 'home' });
@@ -41,9 +46,11 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
   const [checkError, setCheckError] = useState('');
   const [gameText, setGameText] = useState('');
   const [gameSide, setGameSide] = useState<Color | null>(null);
+  const [movesToday, setMovesToday] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const included = useMemo(() => studies.filter((study) => !state?.excludedStudyIds.includes(study.id!)), [studies, state?.excludedStudyIds]);
+  const repertoire = useMemo(() => repertoireStudy(studies, state), [studies, state?.repertoireId, state?.excludedStudyIds]);
+  const included = useMemo(() => repertoire ? [repertoire] : [], [repertoire]);
   const library = useMemo(() => buildLibrary(included), [included]);
 
   const save = useCallback(async (next: DailyState) => {
@@ -57,8 +64,9 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
 
   const refresh = useCallback(async () => {
     try {
-      const [savedStudies, savedState] = await Promise.all([db.studies.toArray(), loadDailyState()]);
+      const [savedStudies, savedState, practice] = await Promise.all([db.studies.toArray(), loadDailyState(), loadPractice()]);
       setStudies(savedStudies);
+      setMovesToday(practice.doneToday);
       setState((current) => current || savedState);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Your notes could not be opened.');
@@ -68,6 +76,12 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
   useEffect(() => {
     if (active) void refresh();
   }, [active, refresh]);
+
+  useEffect(() => {
+    if (!homeSignal) return;
+    setScreen({ name: 'home' });
+    void refresh();
+  }, [homeSignal, refresh]);
 
   // A new day, or notes that no longer hold today's positions, gets a fresh five.
   useEffect(() => {
@@ -111,12 +125,8 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
     setScreen({ name: 'home' });
   }
 
-  function toggleStudy(id: number) {
-    if (!state) return;
-    const excludedStudyIds = state.excludedStudyIds.includes(id)
-      ? state.excludedStudyIds.filter((other) => other !== id)
-      : [...state.excludedStudyIds, id];
-    void save({ ...state, excludedStudyIds });
+  function chooseRepertoire(id: number) {
+    if (state) void save({ ...state, repertoireId: id, date: '', items: [] });
   }
 
   function checkGame(text: string, side: Color) {
@@ -145,6 +155,10 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
     if (!file) return;
     changeGame(await file.text());
     if (fileRef.current) fileRef.current.value = '';
+  }
+
+  if (screen.name === 'practice') {
+    return <PracticeView studies={included} onBack={() => { void refresh(); setScreen({ name: 'home' }); }} onSpar={onSpar} />;
   }
 
   if (screen.name === 'exercise') {
@@ -260,6 +274,21 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
     );
   }
 
+  const studyChoices = studies.map((study) => <label key={study.id}>
+    <input type="radio" name="repertoire" checked={study.id === repertoire?.id} onChange={() => chooseRepertoire(study.id!)} />
+    <span>{study.title}</span>
+  </label>);
+
+  if (studies.length > 1 && !repertoire) {
+    return (
+      <main className="screen daily-screen">
+        <h1>Which is your repertoire?</h1>
+        <p className="daily-lead">Your daily five, your moves and game checks all come from this one study.</p>
+        <div className="daily-sources">{studyChoices}</div>
+      </main>
+    );
+  }
+
   return (
     <main className="screen daily-screen">
       <h1>{finished ? 'Done for today' : items.length ? `Today’s ${String(count).toLowerCase()}` : 'Today'}</h1>
@@ -275,23 +304,24 @@ export default function DailyView({ active, onOpenPuzzles, onOpenSpar, onOpenLib
           ? <div className="daily-actions"><button type="button" className="secondary-button" onClick={anotherFive}>Another five</button><button type="button" className="primary-button" onClick={() => setScreen({ name: 'done' })}>See today’s notes</button></div>
           : <button type="button" className="primary-button daily-wide" onClick={() => setScreen({ name: 'exercise', index: nextIndex })}>{nextIndex > 0 ? 'Carry on' : 'Start'}</button>}
       </> : <>
-        <p className="daily-lead">{studies.length ? 'None of the studies you’ve chosen has a line long enough to practise yet.' : 'Import your opening study to get five positions from it each day.'}</p>
+        <p className="daily-lead">{studies.length ? 'Your repertoire has no line long enough to practise yet.' : 'Import your opening study to get five positions from it each day.'}</p>
         <button type="button" className="primary-button daily-wide" onClick={onOpenLibrary}>Open Library</button>
       </>}
       <section className="daily-more">
+        {library.chapterCount > 0 && <button type="button" className="secondary-button practice-open" onClick={() => setScreen({ name: 'practice' })}>
+          <span>Practise your moves</span>
+          <small>{movesToday >= PRACTICE_COUNT ? 'Done for today' : movesToday ? `${movesToday} of ${PRACTICE_COUNT} today` : `${PRACTICE_COUNT} a day, from White or Black`}</small>
+        </button>}
         {library.chapterCount > 0 && <button type="button" className="secondary-button" onClick={() => { setCheckError(''); setScreen({ name: 'check' }); }}>Check a game against my notes</button>}
         <div>
           <button type="button" className="secondary-button" onClick={onOpenPuzzles}>Solve puzzles</button>
           <button type="button" className="secondary-button" onClick={onOpenSpar}>Spar a position</button>
         </div>
       </section>
-      {studies.length > 0 && <details className="daily-sources">
-        <summary>Studies used here</summary>
-        {studies.map((study) => <label key={study.id}>
-          <input type="checkbox" checked={!state.excludedStudyIds.includes(study.id!)} onChange={() => toggleStudy(study.id!)} />
-          <span>{study.title}</span>
-        </label>)}
-        <p className="daily-note">These are used for your five and for game checks. Leaving one out can change today’s five.</p>
+      {studies.length > 1 && <details className="daily-sources">
+        <summary>Repertoire: {repertoire?.title}</summary>
+        {studyChoices}
+        <p className="daily-note">Everything on this tab comes from this study. Changing it gives you a new five.</p>
       </details>}
     </main>
   );

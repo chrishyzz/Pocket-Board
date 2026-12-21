@@ -156,7 +156,34 @@ export interface DailyState {
   items: DailyItem[];
   /** When each exercise was last finished, so sessions favour positions not seen for longest. */
   seen: Record<string, number>;
-  excludedStudyIds: number[];
+  /** The one study that Today works from. */
+  repertoireId?: number;
+  /** From when several studies could be used at once. Only read to carry an earlier choice over. */
+  excludedStudyIds?: number[];
+}
+
+/** When one of your own opening moves should come back. Kept by position, so it survives importing the study again. */
+export interface MoveCard {
+  positionKey: string;
+  /** The move it was learnt with. If the notes change to another move, the card starts again. */
+  answer: string;
+  card: DefaultSchedulerCard;
+  dueAt: Date;
+}
+
+export interface PracticeSession {
+  chapterKey: string;
+  total: number;
+  /** Positions still to answer, in order. A missed one goes to the back. */
+  queue: string[];
+  missed: string[];
+}
+
+export interface PracticeState {
+  id: 'practice';
+  date: string;
+  doneToday: number;
+  session: PracticeSession | null;
 }
 
 class PocketBoardDatabase extends Dexie {
@@ -173,6 +200,8 @@ class PocketBoardDatabase extends Dexie {
   pgnDatabaseGames!: EntityTable<PgnDatabaseGame, 'id'>;
   pgnDatabaseGameContent!: EntityTable<PgnDatabaseGameContent, 'id'>;
   dailyState!: EntityTable<DailyState, 'id'>;
+  moveCards!: EntityTable<MoveCard, 'positionKey'>;
+  practiceState!: EntityTable<PracticeState, 'id'>;
 
   constructor() {
     super('pocket-board');
@@ -241,6 +270,10 @@ class PocketBoardDatabase extends Dexie {
     });
     this.version(8).stores({
       dailyState: '&id',
+    });
+    this.version(9).stores({
+      moveCards: '&positionKey',
+      practiceState: '&id',
     });
   }
 }

@@ -11,8 +11,11 @@ import { addMove, exportMoveTree, parseMoveTree, type MoveTree, type MoveTreeNod
 export const DAILY_COUNT = 5;
 export const LINE_LENGTH = 8;
 const FIRST_PLY = 8;
+// Piece setups start by move 4 and end by move 8. Later than that, too much depends on the middlegame to guess.
+const SETUP_FIRST_PLY = 4;
+const SETUP_LAST_PLY = 7;
+const SETUP_END_PLY = 16;
 const SETUP_MIN_PLIES = 8;
-const SETUP_MAX_PLIES = 14;
 
 /** Where a position sits in the library, so a line can be added back to it. */
 export interface NoteSource {
@@ -155,7 +158,9 @@ export function closestLineFirst(lines: NoteLine[], entered: string[]) {
 
 export function setupFrom(noteNode: NoteNode): SetupNotes | null {
   const { node, orientation: color, source } = noteNode;
-  const line = mainLine(node, SETUP_MAX_PLIES);
+  const startPly = plyOf(node.fen);
+  if (startPly < SETUP_FIRST_PLY || startPly > SETUP_LAST_PLY) return null;
+  const line = mainLine(node, SETUP_END_PLY - startPly);
   if (line.length < SETUP_MIN_PLIES) return null;
   const setup = parseFen(node.fen).unwrap();
   const squares = new Map<number, string>();
@@ -193,7 +198,7 @@ export function setupFrom(noteNode: NoteNode): SetupNotes | null {
   return { startFen: node.fen, endFen: line[line.length - 1].fen, color, pieces, moves: line.map(toNoteMove), source };
 }
 
-export function setupAt(library: NotesLibrary, key: string) {
+export function setupAt(library: Pick<NotesLibrary, 'index'>, key: string) {
   for (const node of library.index.get(key) || []) {
     const setup = setupFrom(node);
     if (setup) return setup;
@@ -213,6 +218,8 @@ function isWorthShowing(node: MoveTreeNode) {
 export function buildLibrary(studies: StudyRecord[]): NotesLibrary {
   const index: NotesLibrary['index'] = new Map();
   const interesting: { node: NoteNode; previousFen: string }[] = [];
+  // One per final setup, from the latest start, so neighbouring moves of a line don't repeat it.
+  const setupStarts = new Map<string, { node: NoteNode; previousFen: string; color: Color }>();
   const starts: { fen: string; title: string; orientation: Color }[] = [];
   let chapterCount = 0;
 
@@ -239,6 +246,8 @@ export function buildLibrary(studies: StudyRecord[]): NotesLibrary {
         if (known) known.push(noteNode);
         else index.set(key, [noteNode]);
         if (node.move && plyOf(node.fen) >= FIRST_PLY && isWorthShowing(node)) interesting.push({ node: noteNode, previousFen });
+        const setup = node.move && setupFrom(noteNode);
+        if (setup) setupStarts.set(`${setup.color} ${positionKey(setup.endFen)}`, { node: noteNode, previousFen, color: setup.color });
         node.children.forEach((child) => visit(child, [...path, child.move!.uci], node.fen));
       };
       visit(tree.root, [], tree.root.fen);
@@ -264,15 +273,16 @@ export function buildLibrary(studies: StudyRecord[]): NotesLibrary {
     const matches = index.get(positionKey(fen))?.filter(({ node }) => node.children.length) || [];
     if (!matches.length) continue;
     add('moves', matches[0], title, 'Starting position', 'positions', orientation, fen);
-    const withSetup = matches.find((match) => match.orientation === orientation && setupFrom(match));
-    if (withSetup && setupAt({ index } as NotesLibrary, positionKey(fen))?.color === orientation) add('setup', withSetup, title, 'Starting position', 'positions', orientation, fen);
   }
   for (const { node, previousFen } of interesting) {
     const { chapterId, chapterTitle } = node.source;
     const detail = `After ${numberedMove(previousFen, node.node.move!.san)}`;
     add('moves', node, chapterTitle, detail, chapterId, node.orientation, node.node.fen);
-    const setup = setupAt({ index } as NotesLibrary, positionKey(node.node.fen));
-    if (setup) add('setup', node, chapterTitle, detail, chapterId, setup.color, node.node.fen);
+  }
+  for (const { node, previousFen, color } of setupStarts.values()) {
+    const { chapterId, chapterTitle } = node.source;
+    if (setupAt({ index }, positionKey(node.node.fen))?.color !== color) continue;
+    add('setup', node, chapterTitle, `After ${numberedMove(previousFen, node.node.move!.san)}`, chapterId, color, node.node.fen);
   }
   return { index, moves, setups, chapterCount };
 }
@@ -327,7 +337,15 @@ export function todayKey(date = new Date()) {
 }
 
 export async function loadDailyState(): Promise<DailyState> {
-  return await db.dailyState.get('daily') || { id: 'daily', date: '', items: [], seen: {}, excludedStudyIds: [] };
+  return await db.dailyState.get('daily') || { id: 'daily', date: '', items: [], seen: {} };
+}
+
+/** The chosen study, or the only one it could be. With several and no choice made, the person is asked. */
+export function repertoireStudy(studies: StudyRecord[], state: DailyState | null) {
+  const chosen = studies.find((study) => study.id === state?.repertoireId);
+  if (chosen) return chosen;
+  const candidates = studies.filter((study) => !state?.excludedStudyIds?.includes(study.id!));
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 export interface GameCheck {

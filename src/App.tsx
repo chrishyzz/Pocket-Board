@@ -21,6 +21,8 @@ const tabLabels: Record<AppTab, string> = { today: 'Today', puzzles: 'Puzzles', 
 
 export default function App() {
   const [tab, setTab] = useState<AppTab>('today');
+  // Goes up when Today is tapped while already open, which takes it back to its first screen.
+  const [todayTaps, setTodayTaps] = useState(0);
   const [previousTab, setPreviousTab] = useState<AppTab | null>(null);
   const [librarySection, setLibrarySection] = useState<LibrarySection>('studies');
   const [choosingStudyPosition, setChoosingStudyPosition] = useState(false);
@@ -32,7 +34,10 @@ export default function App() {
   const [loadError, setLoadError] = useState('');
 
   function navigateToTab(nextTab: AppTab) {
-    if (nextTab === tab) return;
+    if (nextTab === tab) {
+      if (tab === 'today') setTodayTaps((count) => count + 1);
+      return;
+    }
     setPreviousTab(tab);
     setTab(nextTab);
     if (tab === 'library') setChoosingStudyPosition(false);
@@ -70,6 +75,7 @@ export default function App() {
       <div hidden={tab !== 'today'}>
         <DailyView
           active={tab === 'today'}
+          homeSignal={todayTaps}
           onOpenPuzzles={() => navigateToTab('puzzles')}
           onOpenSpar={() => navigateToTab('spar')}
           onOpenLibrary={() => { setLibrarySection('studies'); navigateToTab('library'); }}

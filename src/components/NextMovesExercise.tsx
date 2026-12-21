@@ -1,12 +1,11 @@
 import type { DrawShape } from 'chessground/draw';
-import type { Key } from 'chessground/types';
 import { Chess } from 'chessops/chess';
 import { makeFen, parseFen } from 'chessops/fen';
 import { makeSan } from 'chessops/san';
 import type { Color } from 'chessops/types';
-import { kingCastlesTo, makeSquare, makeUci, parseSquare, parseUci } from 'chessops/util';
+import { makeUci } from 'chessops/util';
 import { useMemo, useState } from 'react';
-import { legalDestinations, normalizeUci } from '../lib/boardMoves';
+import { legalDestinations, moveFromBoard, squaresOf } from '../lib/boardMoves';
 import { addLineToNotes, closestLineFirst, numberedMove, plyOf, type PositionNotes } from '../lib/daily';
 import ChessBoard from './ChessBoard';
 import MoveLine from './MoveLine';
@@ -31,16 +30,6 @@ interface NextMovesExerciseProps {
   onNext: () => void;
   onSpar: () => void;
   onNotesChanged: () => void;
-}
-
-/** The squares to highlight for a move. Castling is stored as king takes rook, so show the king's destination. */
-function squaresOf(fenBefore: string, uci?: string): [Key, Key] | undefined {
-  const move = uci ? parseUci(uci) : undefined;
-  if (!move || !('from' in move)) return undefined;
-  const { board } = parseFen(fenBefore).unwrap();
-  const king = board.get(move.from);
-  const castles = king?.role === 'king' && board.get(move.to)?.color === king.color;
-  return [makeSquare(move.from), makeSquare(castles ? kingCastlesTo(king.color, move.to < move.from ? 'a' : 'h') : move.to)];
 }
 
 function joinWords(words: string[]) {
@@ -87,11 +76,8 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
 
   function play(from: string, to: string) {
     if (entered.length >= MAX_MOVES) return;
-    const piece = position.board.get(parseSquare(from)!);
-    // Promotions are rare in opening lines, so they become a queen.
-    const promotion = piece?.role === 'pawn' && /[18]$/.test(to) ? 'q' : '';
-    const move = parseUci(`${normalizeUci(position, `${from}${to}`)}${promotion}`);
-    if (!move || !position.isLegal(move)) return;
+    const move = moveFromBoard(position, from, to);
+    if (!move) return;
     const next = position.clone();
     const san = makeSan(next, move);
     next.play(move);

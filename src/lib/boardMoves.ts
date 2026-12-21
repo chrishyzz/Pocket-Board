@@ -1,5 +1,7 @@
+import type { Key } from 'chessground/types';
 import type { Chess } from 'chessops/chess';
-import { kingCastlesTo, makeSquare, parseUci } from 'chessops/util';
+import { parseFen } from 'chessops/fen';
+import { kingCastlesTo, makeSquare, parseSquare, parseUci } from 'chessops/util';
 
 /** Legal moves for the board, with castling shown as the king's destination square. */
 export function legalDestinations(position: Chess) {
@@ -25,4 +27,23 @@ export function normalizeUci(position: Chess, uci: string) {
   const side = move.to < move.from ? 'a' : 'h';
   const rook = position.castles.rook[position.turn][side];
   return rook === undefined ? uci : `${makeSquare(move.from)}${makeSquare(rook)}`;
+}
+
+/** The legal move made by dragging or tapping from one square to another. */
+export function moveFromBoard(position: Chess, from: string, to: string) {
+  const piece = position.board.get(parseSquare(from)!);
+  // Promotions are rare in opening lines, so they become a queen.
+  const promotion = piece?.role === 'pawn' && /[18]$/.test(to) ? 'q' : '';
+  const move = parseUci(`${normalizeUci(position, `${from}${to}`)}${promotion}`);
+  return move && position.isLegal(move) ? move : undefined;
+}
+
+/** The squares to highlight for a move. Castling is stored as king takes rook, so show the king's destination. */
+export function squaresOf(fenBefore: string, uci?: string): [Key, Key] | undefined {
+  const move = uci ? parseUci(uci) : undefined;
+  if (!move || !('from' in move)) return undefined;
+  const { board } = parseFen(fenBefore).unwrap();
+  const king = board.get(move.from);
+  const castles = king?.role === 'king' && board.get(move.to)?.color === king.color;
+  return [makeSquare(move.from), makeSquare(castles ? kingCastlesTo(king.color, move.to < move.from ? 'a' : 'h') : move.to)];
 }

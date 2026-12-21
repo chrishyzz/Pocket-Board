@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { db, toStoredGame, type PgnDatabase, type PgnDatabaseGame, type StoredGame, type StudyChapter, type StudyRecord } from '../db';
 import { splitPgnGames } from '../pgn';
 import { parseMoveTree } from '../lib/moveTree';
+import { findEarlierCopy, linesOnlyInLibrary, withEarlierIds } from '../lib/studyImport';
 import AnalysisBoardView from './AnalysisBoardView';
 
 const LARGE_PGN_GAME_COUNT = 64;
@@ -76,6 +77,14 @@ function resultMark(result: string) {
   return result === '1-0' ? '1' : result === '0-1' ? '0' : '½';
 }
 
+/** An imported file that looks like a newer copy of a study already in the library. */
+interface PendingImport {
+  title: string;
+  chapters: StudyChapter[];
+  existing: StudyRecord;
+  onlyInLibrary: string[];
+}
+
 interface StudyViewProps {
   onChooseSparringPosition?: (fen: string, title: string) => void;
 }
@@ -98,6 +107,7 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
   const [targetStudyId, setTargetStudyId] = useState('');
   const [busy, setBusy] = useState(false);
   const [importProgress, setImportProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -181,6 +191,7 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
 
   async function importPgn(text: string, fileName = '', forceDatabase = false) {
     setBusy(true);
+    setPendingImport(null);
     setError('');
     setMessage('');
     setImportProgress(null);
@@ -198,12 +209,44 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
         ? `${games[0].white} vs ${games[0].black}`
         : games[0].event);
       const title = defaultTitle;
-      await createStudy(title, [], games.map(makeChapter));
+      const chapters = games.map(makeChapter);
+      const existing = findEarlierCopy(await db.studies.toArray(), chapters);
+      if (existing) {
+        setPendingImport({ title, chapters, existing, onlyInLibrary: linesOnlyInLibrary(existing, chapters) });
+        return games.length;
+      }
+      await createStudy(title, [], chapters);
       setMessage(`Imported ${games.length} ${games.length === 1 ? 'game' : 'games'} into “${title}”.`);
       return games.length;
     } finally {
       setBusy(false);
       setImportProgress(null);
+    }
+  }
+
+  async function replaceStudy({ existing, chapters: imported }: PendingImport) {
+    setBusy(true);
+    try {
+      const chapters = withEarlierIds(existing, imported);
+      const updatedAt = Date.now();
+      const updated = await db.studies.update(existing.id!, { chapters, updatedAt });
+      if (!updated) throw new Error('This study no longer exists in the library.');
+      setStudies((previous) => [{ ...existing, chapters, updatedAt }, ...previous.filter((study) => study.id !== existing.id)]);
+      setPendingImport(null);
+      setMessage(`“${existing.title}” is up to date.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not replace the study.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function keepBoth({ title, chapters }: PendingImport) {
+    try {
+      await createStudy(title, [], chapters);
+      setPendingImport(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not import PGN.');
     }
   }
 
@@ -471,6 +514,20 @@ export default function StudyView({ onChooseSparringPosition }: StudyViewProps) 
             <textarea ref={pgnRef} rows={6} placeholder={'[Event "Casual game"]\n[White "Player one"]\n[Black "Player two"]\n\n1. e4 e5 ...'} aria-label="Paste PGN text" />
             <button className="secondary-button" onClick={() => void handleImport(pgnRef.current?.value || '')} disabled={busy}>Add to study library</button>
           </details>
+          {pendingImport && <section className="study-replace" aria-label="Replace an earlier copy">
+            <h2>You already have “{pendingImport.existing.title}”</h2>
+            {pendingImport.onlyInLibrary.length ? <>
+              <p>Replacing it removes these, which aren’t in the new file. Add any you want to keep to your study on Lichess first.</p>
+              <ul>{pendingImport.onlyInLibrary.slice(0, 8).map((line, index) => <li key={index}>{line}</li>)}</ul>
+              {pendingImport.onlyInLibrary.length > 8 && <p>And {pendingImport.onlyInLibrary.length - 8} more.</p>}
+            </> : <p>Every line in the app’s copy is also in the new file.</p>}
+            <p>Comments you changed in the app are replaced too. Your practice progress is kept.</p>
+            <button type="button" className="primary-button" onClick={() => void replaceStudy(pendingImport)} disabled={busy}>Replace it</button>
+            <div>
+              <button type="button" className="secondary-button" onClick={() => void keepBoth(pendingImport)} disabled={busy}>Keep both</button>
+              <button type="button" className="secondary-button" onClick={() => setPendingImport(null)} disabled={busy}>Cancel</button>
+            </div>
+          </section>}
           {importProgress && <p className="muted-copy" role="status">Saving games: {importProgress.completed.toLocaleString()} of {importProgress.total.toLocaleString()}</p>}
           {error && <p className="error-message" role="alert">{error}</p>}
           {message && <p className="success-message" role="status">{message}</p>}
