@@ -9,6 +9,7 @@ import { legalDestinations, moveFromBoard, squaresOf } from '../lib/boardMoves';
 import { addLineToNotes, closestLineFirst, numberedMove, plyOf, type PositionNotes } from '../lib/daily';
 import ChessBoard from './ChessBoard';
 import MoveLine from './MoveLine';
+import StepControls from './StepControls';
 
 const MAX_MOVES = 6;
 
@@ -26,6 +27,8 @@ interface NextMovesExerciseProps {
   intro: string;
   /** What happened in the game being checked, shown beside the notes. */
   gameMove?: string;
+  /** The moves that reached this position, to step back through. */
+  leadUp?: { startFen: string; moves: EnteredMove[] };
   nextLabel: string;
   onNext: () => void;
   onSpar: () => void;
@@ -36,11 +39,12 @@ function joinWords(words: string[]) {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
-export default function NextMovesExercise({ fen, orientation, notes: currentNotes, title, intro, gameMove, nextLabel, onNext, onSpar, onNotesChanged }: NextMovesExerciseProps) {
+export default function NextMovesExercise({ fen, orientation, notes: currentNotes, title, intro, gameMove, leadUp, nextLabel, onNext, onSpar, onNotesChanged }: NextMovesExerciseProps) {
   // Kept as they were when the exercise opened, so adding a line doesn't change the comparison.
   const [notes] = useState(currentNotes);
   const [entered, setEntered] = useState<EnteredMove[]>([]);
   const [revealed, setRevealed] = useState(false);
+  // Moves on the board after the exercise's position. Below zero is back in the moves that led to it.
   const [step, setStep] = useState(0);
   // The line on the board: one of the saved lines, or the moves that were entered.
   const [shown, setShown] = useState<number | 'entered'>(0);
@@ -49,14 +53,17 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
   const [error, setError] = useState('');
 
   const lines = useMemo(() => closestLineFirst(notes.lines, entered.map((move) => move.uci)), [notes, revealed]);
-  const shownMoves = shown === 'entered' ? entered : lines[shown]?.moves || [];
-  const currentFen = revealed
-    ? step ? shownMoves[step - 1].fen : fen
-    : entered.at(-1)?.fen || fen;
+  const shownMoves = !revealed || shown === 'entered' ? entered : lines[shown]?.moves || [];
+  const earlier = leadUp?.moves || [];
+  const moveAt = (at: number) => at > 0 ? shownMoves[at - 1] : earlier[earlier.length + at - 1];
+  const fenAt = (at: number) => at === 0 ? fen : moveAt(at)?.fen || leadUp?.startFen || fen;
+  const currentFen = fenAt(step);
   const position = useMemo(() => Chess.fromSetup(parseFen(currentFen).unwrap()).unwrap(), [currentFen]);
   const destinations = useMemo(() => legalDestinations(position), [position]);
-  const lastUci = revealed ? shownMoves[step - 1]?.uci : entered.at(-1)?.uci;
-  const lastFen = (revealed ? shownMoves[step - 2]?.fen : entered.at(-2)?.fen) || fen;
+  const currentMove = moveAt(step);
+  const lastUci = currentMove?.uci;
+  const lastFen = currentMove ? fenAt(step - 1) : fen;
+  const canEnter = !revealed && step === entered.length && entered.length < MAX_MOVES;
   const lastMove = useMemo(() => squaresOf(lastFen, lastUci), [lastFen, lastUci]);
   const drawnByHand = notes.shapes.length > 0;
   const firstMoves = useMemo(() => [...new Map(notes.lines.map(({ moves }) => [moves[0].uci, moves[0].san])).entries()], [notes]);
@@ -75,13 +82,19 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
   const alreadySaved = notes.lines.some(({ moves }) => entered.every((move, index) => moves[index]?.uci === move.uci));
 
   function play(from: string, to: string) {
-    if (entered.length >= MAX_MOVES) return;
+    if (!canEnter) return;
     const move = moveFromBoard(position, from, to);
     if (!move) return;
     const next = position.clone();
     const san = makeSan(next, move);
     next.play(move);
     setEntered((previous) => [...previous, { san, uci: makeUci(move), fen: makeFen(next.toSetup()) }]);
+    setStep(entered.length + 1);
+  }
+
+  function undo() {
+    setEntered(entered.slice(0, -1));
+    setStep(entered.length - 1);
   }
 
   function show(next: number | 'entered', nextStep: number) {
@@ -110,6 +123,14 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
     }
   }
 
+  const controls = <StepControls
+    label={currentMove ? numberedMove(lastFen, currentMove.san) : leadUp ? 'Start of the game' : 'Tap a move to see it'}
+    canGoBack={step > -earlier.length}
+    canGoForward={step < shownMoves.length}
+    onStep={(change) => setStep((value) => value + change)}
+    onFlip={() => setFlipped((value) => !value)}
+  />;
+
   // Three slots at a time keeps the buttons on screen on a phone.
   const firstSlot = Math.max(0, Math.min(entered.length, MAX_MOVES - 1) - 2);
   const slots = Array.from({ length: 3 }, (_, offset) => {
@@ -131,30 +152,26 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
         lastMove={lastMove}
         destinations={destinations}
         bestMoves={shapes}
-        movable={!revealed && entered.length < MAX_MOVES}
+        movable={canEnter}
         autoCastle
         positionKey={entered.length}
         onMove={play}
       />
       {!revealed ? <>
+        {leadUp && controls}
         <ol className="daily-slots" aria-label="Your moves">
           {slots.map((slot) => <li key={slot.label} className={slot.move ? 'filled' : ''}><span>{slot.label}</span><strong>{slot.move || '…'}</strong></li>)}
         </ol>
         <div className="daily-actions with-undo">
-          <button type="button" className="secondary-button" onClick={() => setEntered((previous) => previous.slice(0, -1))} disabled={!entered.length}>Undo</button>
+          <button type="button" className="secondary-button" onClick={undo} disabled={!entered.length}>Undo</button>
           <button type="button" className="primary-button" onClick={() => { setRevealed(true); setStep(0); setShown(0); }}>Show my notes</button>
         </div>
         <div className="daily-hint">
           <p>Stop whenever you like. Nothing is marked right or wrong.</p>
-          <button type="button" className="quiet-button" onClick={() => setFlipped((value) => !value)}>Flip</button>
+          {!leadUp && <button type="button" className="quiet-button" onClick={() => setFlipped((value) => !value)}>Flip</button>}
         </div>
       </> : <>
-        <div className="daily-line-controls">
-          <button type="button" aria-label="Previous move" onClick={() => setStep((value) => value - 1)} disabled={!step}>‹</button>
-          <span role="status">{step ? numberedMove(step > 1 ? shownMoves[step - 2].fen : fen, shownMoves[step - 1].san) : 'Tap a move to see it'}</span>
-          <button type="button" aria-label="Next move" onClick={() => setStep((value) => value + 1)} disabled={step >= shownMoves.length}>›</button>
-          <button type="button" className="daily-flip" onClick={() => setFlipped((value) => !value)}>Flip</button>
-        </div>
+        {controls}
         {notes.comments.map((comment) => <blockquote className="daily-quote" key={comment}>{comment}</blockquote>)}
         {shapes.length > 0 && <p className="daily-note">
           {drawnByHand ? 'The arrows are the ideas you drew here.' : `Your notes continue with ${joinWords(firstMoves.map(([, san]) => san))}.`}
@@ -185,6 +202,10 @@ export default function NextMovesExercise({ fen, orientation, notes: currentNote
         {saveState === 'saved' && <p className="success-message" role="status">Added to {notes.source.chapterTitle}.</p>}
         {entered.length > 0 && !alreadySaved && <button type="button" className="quiet-button daily-spar-link" onClick={onSpar}>Spar this position</button>}
       </>}
+      {leadUp && <section>
+        <h2>How you got here</h2>
+        <MoveLine startFen={leadUp.startFen} moves={earlier} step={step <= 0 ? earlier.length + step : undefined} onSelect={(next) => setStep(next - earlier.length)} />
+      </section>}
     </div>
   );
 }

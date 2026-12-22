@@ -6,12 +6,13 @@ import { makeSquare, kingCastlesTo, parseSquare, parseUci } from 'chessops/util'
 import type { Color } from 'chessops/types';
 import type { Key } from 'chessground/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { db, type SparringPosition, type StudyChapter, type StudyRecord } from '../db';
+import { db, type SparringPosition, type SparSettings, type StudyChapter, type StudyRecord } from '../db';
 import { splitPgnGames } from '../pgn';
 import { legalDestinations, normalizeUci } from '../lib/boardMoves';
 import { makeSparringPgn, normalizeFen, parseSparringPositions, resultAfterMove, saveSparringGameToStudy } from '../lib/sparring';
 import { SparringStockfish } from '../lib/sparringStockfish';
 import { plyOf } from '../lib/daily';
+import { recordSparFinished, saveSparSettings } from '../lib/dailySpar';
 import ChessBoard from './ChessBoard';
 import HoldButton from './HoldButton';
 import MiniBoard from './MiniBoard';
@@ -44,8 +45,16 @@ interface SparringGame {
   flipped: boolean;
 }
 
+export interface SparStart {
+  fen: string;
+  title: string;
+  color?: Color;
+  /** Today's position, always against Maia, set up like the last one. */
+  daily?: SparSettings;
+}
+
 interface SparringViewProps {
-  studyPosition: { fen: string; title: string; color?: Color } | null;
+  studyPosition: SparStart | null;
   /** Changes when the person asks to return to the first screen. */
   homeSignal: number;
   /** Where the person came from, when a button elsewhere opened this screen. */
@@ -208,9 +217,16 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
 
   useEffect(() => {
     if (!studyPosition) return;
-    const { fen, title, color } = studyPosition;
+    const { fen, title, color, daily } = studyPosition;
     setCustomPosition({ fen, title, pgn: '', importedAt: Date.now() });
     if (color) setUserColor(color);
+    if (daily) {
+      setOpponent('maia');
+      setMaiaElo(clampMaiaElo(daily.elo));
+      setTimed(daily.minutes > 0);
+      if (daily.minutes) setMinutes(daily.minutes);
+      setIncrement(daily.increment);
+    }
     setSelectedPositionId(null);
     setPage('home');
     setError('');
@@ -252,6 +268,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
     return () => window.clearInterval(timer);
   }, []);
 
+  const isDaily = !!studyPosition?.daily && customPosition?.fen === studyPosition.fen;
   const selectedPosition = customPosition || positions.find((item) => item.id === selectedPositionId) || STARTING_POSITION;
   const destinations = useMemo(() => game ? legalDestinations(game.position) : undefined, [game?.position]);
   const lastMove = useMemo<[Key, Key] | undefined>(() => {
@@ -271,6 +288,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
     current.result = result;
     current.resultMessage = reason;
     publishGame(current);
+    void recordSparFinished(current.initialFen).catch((failure: unknown) => console.error('Today’s sparring could not be marked as done.', failure));
     if (current.opponent === 'stockfish') {
       stockfishRef.current?.close();
       stockfishRef.current = null;
@@ -334,6 +352,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
       clockLastUpdated.current = performance.now();
       publishGame(nextGame);
       setPage('game');
+      if (isDaily && opponent === 'maia') void saveSparSettings({ elo: nextGame.elo, minutes: timed ? minutes : 0, increment }).catch((failure: unknown) => console.error('The sparring settings could not be saved.', failure));
       setSaveStudyId(studies.find((study) => study.title === DEFAULT_SAVE_TITLE)?.id?.toString() || '');
       setNewStudyTitle(DEFAULT_SAVE_TITLE);
       if (chessPosition.turn !== userColor) void playOpponentMove();
@@ -585,6 +604,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
 
   if (page === 'game' && game) {
     const engineName = game.opponent === 'maia' ? 'Maia' : 'Stockfish';
+    const backToToday = isDaily && game.result ? back?.onBack : undefined;
     const canTakeBack = !game.timeControl && game.moves.some((move) => move.color === game.userColor) && (game.position.turn === game.userColor || !!game.result || !!error);
     const canClaimDraw = !game.result && game.position.turn === game.userColor && (repetitionCount(game) >= 3 || game.position.halfmoves >= 100);
     const pgn = game.result
@@ -632,13 +652,14 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
             return <span key={index} className={index === game.moves.length - 1 ? 'current' : ''}>{(ply % 2 === 0 || index === 0) && <small>{Math.floor(ply / 2) + 1}{ply % 2 ? '…' : ''}</small>}{move.san}</span>;
           })}
         </p>}
+        {backToToday && <button type="button" className="primary-button wide" onClick={backToToday}>Back to Today</button>}
         {(canTakeBack || canClaimDraw || game.result) && <div className={[canTakeBack, canClaimDraw, game.result].filter(Boolean).length > 1 ? 'button-pair' : 'stack'}>
           {canTakeBack && <button type="button" className="secondary-button" onClick={takeback}>Take back</button>}
           {canClaimDraw && <button type="button" className="secondary-button" onClick={claimDraw}>Claim a draw</button>}
           {game.result && <button type="button" className="secondary-button" onClick={() => void startGame(selectedPosition)}>Play again</button>}
         </div>}
         {game.result && (savedMessage ? <p className="success-message" role="status">{savedMessage}</p> : <>
-          <button type="button" className="primary-button wide" onClick={() => void saveGame()} disabled={saving}>{saving ? 'Saving…' : 'Save game'}</button>
+          <button type="button" className={`${backToToday ? 'secondary' : 'primary'}-button wide`} onClick={() => void saveGame()} disabled={saving}>{saving ? 'Saving…' : 'Save game'}</button>
           <div className="section-row"><span className="note">Saves to “{saveTarget}”</span><button type="button" className="text-button" aria-label="Change where it saves" onClick={() => setOpenSheet('save')}>Change</button></div>
         </>)}
         {openSheet === 'save' && <Sheet title="Save to" onClose={() => setOpenSheet(null)}>

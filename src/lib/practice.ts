@@ -46,6 +46,15 @@ export function chapterKey(study: Pick<StudyRecord, 'title'>, chapter: Pick<Stud
   return chapter.headers.ChapterURL || `${study.title}/${chapter.title || ''}`;
 }
 
+/** The chapters that hold the repertoire itself, by how they are named. */
+export function isMainChapter(title: string) {
+  return /^(white|black)\b/i.test(title.trim());
+}
+
+export function chapterTitle(chapter: Pick<StudyChapter, 'title' | 'event'>) {
+  return chapter.title || chapter.event || 'Chapter';
+}
+
 function readChapter(tree: MoveTree, color: Color) {
   const found: { position: PracticePosition; detours: number; leftAt: number }[] = [];
   const byKey = new Map<string, PracticePosition>();
@@ -88,8 +97,8 @@ export function practiceChapters(studies: StudyRecord[]): PracticeChapter[] {
         const tree = parseMoveTree(chapter.pgn);
         const color: Color = tree.headers.Orientation === 'black' ? 'black' : 'white';
         const positions = readChapter(tree, color);
-        const title = chapter.title || chapter.event || 'Chapter';
-        if (positions.size) chapters.set(key, { key, title, studyTitle: study.title, color, isMain: /^(white|black)\b/i.test(title.trim()), positions });
+        const title = chapterTitle(chapter);
+        if (positions.size) chapters.set(key, { key, title, studyTitle: study.title, color, isMain: isMainChapter(title), positions });
       } catch {
         // A chapter that can't be read is reported in Library, where it can be fixed.
       }

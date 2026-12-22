@@ -226,18 +226,24 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .daily-note { margin: 0; color: #a7adab; font-size: 13px; line-height: 1.45; }
 .daily-wide { width: 100%; font-size: 15px; }
 .daily-list { margin: 0; padding: 0; list-style: none; }
-.daily-list li { display: flex; align-items: center; gap: 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+.daily-list li { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); }
+.daily-list .row-button { min-width: 0; flex: 1; }
+.daily-list .text-button { flex: none; }
 .daily-list li.done .mini-board { opacity: .45; }
 .daily-list-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
 .daily-list-copy strong { overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .daily-list-copy small { color: #a7adab; font-size: 13px; }
-.daily-done-mark { color: var(--green); font-size: 13px; }
+.daily-done-mark { margin-left: 8px; color: var(--green); font-size: 13px; font-weight: 400; }
 .daily-more { display: grid; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); }
-.daily-more > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .daily-sources { color: #a7adab; font-size: 13px; }
 .daily-sources summary { display: flex; min-height: 44px; align-items: center; cursor: pointer; }
 .daily-sources label { display: flex; min-height: 44px; align-items: center; gap: 12px; color: #e3e1da; font-size: 14px; }
 .daily-sources input { width: 18px; height: 18px; accent-color: var(--gold); }
+.tick-list label { display: flex; min-height: 48px; align-items: center; gap: 12px; color: #e3e1da; font-size: 15px; }
+.tick-list label > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.tick-list label.unavailable { color: #777d7f; }
+.tick-list small { color: #a7adab; font-size: 13px; }
+.tick-list input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--gold); }
 .daily-progress { display: flex; align-items: center; justify-content: space-between; margin: -20px 0 -10px; color: #a7adab; font-size: 13px; }
 .daily-progress-bar { display: flex; gap: 4px; }
 .daily-progress-bar i { height: 3px; flex: 1; background: #33393d; }
@@ -245,8 +251,7 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .daily-exercise { display: flex; width: 100%; max-width: 540px; flex-direction: column; gap: 14px; margin: 0 auto; }
 .daily-exercise-heading h1 { font-size: 25px; }
 .daily-exercise-heading p { margin: 6px 0 0; color: #a7adab; font-size: 14px; line-height: 1.4; }
-.daily-exercise .board-frame, .daily-large-board { width: calc(100% + 40px); margin: 0 -20px; border-right: 0; border-left: 0; }
-.daily-large-board .mini-board { width: 100%; height: auto; aspect-ratio: 1; }
+.daily-exercise .board-frame { width: calc(100% + 40px); margin: 0 -20px; border-right: 0; border-left: 0; }
 .daily-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .daily-slots li { display: flex; min-height: 56px; flex-direction: column; justify-content: center; gap: 2px; padding: 0 12px; border: 1px dashed #6b7172; border-radius: 4px; }
 .daily-slots li.filled { border: 1px solid #4a4f50; background: var(--panel); }
@@ -308,7 +313,7 @@ h2 { color: #e5e3dd; font: 400 20px/1.2 Georgia, 'Times New Roman', serif; }
 .daily-takeaways p { display: -webkit-box; overflow: hidden; margin: 3px 0 0; font: 17px/1.35 Georgia, 'Times New Roman', serif; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 
 @media (min-width: 600px) {
-  .daily-exercise .board-frame, .daily-large-board { width: 100%; margin: 0; border: 1px solid #4b4c45; }
+  .daily-exercise .board-frame { width: 100%; margin: 0; border: 1px solid #4b4c45; }
 }
 
 /* Keeps the board in view while tapping through moves further down the page. */

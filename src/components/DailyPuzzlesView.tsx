@@ -1,31 +1,40 @@
 import { useRef, useState } from 'react';
-import type { PuzzleRecord } from '../db';
-import { recordMissedAttempt, type MissedPuzzle } from '../lib/missedPuzzles';
+import type { DailyPuzzle, PuzzleRecord } from '../db';
+import { recordDailyPuzzle } from '../lib/dailyPuzzles';
 import PuzzleSolver from './PuzzleSolver';
 
-interface MissedViewProps {
-  puzzles: MissedPuzzle[];
+export interface OpenDailyPuzzle {
+  item: DailyPuzzle;
+  puzzle: PuzzleRecord;
+}
+
+interface DailyPuzzlesViewProps {
+  /** The ones still to do. */
+  puzzles: OpenDailyPuzzle[];
+  doneBefore: number;
   onBack: () => void;
   onViewInAnalysis: (puzzle: PuzzleRecord) => void;
 }
 
-/** Another go at puzzles that were missed before. */
-export default function MissedView({ puzzles, onBack, onViewInAnalysis }: MissedViewProps) {
+function describe({ source, missedAt }: DailyPuzzle) {
+  if (source === 'woodpecker') return 'Woodpecker';
+  if (source === 'new') return 'New';
+  return missedAt ? `Missed ${new Date(missedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'Missed';
+}
+
+export default function DailyPuzzlesView({ puzzles, doneBefore, onBack, onViewInAnalysis }: DailyPuzzlesViewProps) {
   const [index, setIndex] = useState(0);
   const [saved, setSaved] = useState(false);
   const [note, setNote] = useState('');
   const recording = useRef(false);
-  const { puzzle, missedAt } = puzzles[index];
+  const { item, puzzle } = puzzles[index];
   const isLast = index === puzzles.length - 1;
 
   async function finish(solved: boolean, result: { timeMs: number; mistakes: number }) {
     if (recording.current) return;
     recording.current = true;
     try {
-      await recordMissedAttempt(puzzle.id, solved, result);
-      setNote(solved && !result.mistakes
-        ? 'This one won’t come back here unless you miss it again.'
-        : 'This one will come back another day.');
+      setNote(await recordDailyPuzzle(item, solved, result));
     } catch (reason) {
       setNote(reason instanceof Error ? `Could not save this result: ${reason.message}` : 'Could not save this result.');
     }
@@ -45,13 +54,14 @@ export default function MissedView({ puzzles, onBack, onViewInAnalysis }: Missed
     puzzle={puzzle}
     backLabel="Today"
     onBack={onBack}
-    progress={`${index + 1} of ${puzzles.length}`}
-    detail={`Missed ${missedAt.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
+    progress={`${doneBefore + index + 1} of ${doneBefore + puzzles.length}`}
+    detail={describe(item)}
     note={note}
     nextLabel={isLast ? 'Finish' : 'Next puzzle'}
     canContinue={saved}
     onSolved={(result) => void finish(true, result)}
-    onFailed={(result) => void finish(false, result)}
+    // A Woodpecker puzzle is always played to the end, as it is on the Puzzles tab.
+    onFailed={item.source === 'woodpecker' ? undefined : (result) => void finish(false, result)}
     onNext={next}
     onViewInAnalysis={(fen) => onViewInAnalysis({ ...puzzle, fen })}
   />;

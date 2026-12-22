@@ -164,6 +164,48 @@ export interface DailyState {
   repertoireId?: number;
   /** From when several studies could be used at once. Only read to carry an earlier choice over. */
   excludedStudyIds?: number[];
+  /** The chapters of that study to take openings from. Left out until chosen, which means the White and Black ones. */
+  chapterKeys?: string[];
+}
+
+export interface DailySpar {
+  date: string;
+  studyId: number;
+  positionKey: string;
+  title: string;
+  fen: string;
+  color: 'white' | 'black';
+  done: boolean;
+}
+
+export interface DailyPuzzle {
+  puzzleId: string;
+  source: 'missed' | 'woodpecker' | 'new';
+  /** The Woodpecker set it is next in. */
+  setId?: number;
+  missedAt?: string;
+  done: boolean;
+}
+
+/** The sparring and puzzles on Today. The openings have their own record, DailyState. */
+export interface DailyRoutine {
+  id: 'routine';
+  /** The study that the daily sparring position comes from. */
+  sparStudyId?: number;
+  spar?: DailySpar;
+  /** When each position was last played, so the study is worked through in turn. */
+  sparPlayed: Record<string, number>;
+  /** How the last daily game was set up. No minutes means no clock. */
+  sparSettings?: SparSettings;
+  puzzleCount: number;
+  puzzleDate: string;
+  puzzles: DailyPuzzle[];
+}
+
+export interface SparSettings {
+  elo: number;
+  minutes: number;
+  increment: number;
 }
 
 /** When one of your own opening moves should come back. Kept by position, so it survives importing the study again. */
@@ -204,6 +246,7 @@ class PocketBoardDatabase extends Dexie {
   pgnDatabaseGames!: EntityTable<PgnDatabaseGame, 'id'>;
   pgnDatabaseGameContent!: EntityTable<PgnDatabaseGameContent, 'id'>;
   dailyState!: EntityTable<DailyState, 'id'>;
+  dailyRoutine!: EntityTable<DailyRoutine, 'id'>;
   moveCards!: EntityTable<MoveCard, 'positionKey'>;
   practiceState!: EntityTable<PracticeState, 'id'>;
 
@@ -278,6 +321,9 @@ class PocketBoardDatabase extends Dexie {
     this.version(9).stores({
       moveCards: '&positionKey',
       practiceState: '&id',
+    });
+    this.version(10).stores({
+      dailyRoutine: '&id',
     });
   }
 }
