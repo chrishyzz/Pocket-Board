@@ -22,6 +22,7 @@ import { openingChapters, openingLibrary } from '../lib/openingChapters';
 import { chapterTitle, isMainChapter, loadPractice, PRACTICE_COUNT } from '../lib/practice';
 import DailyPuzzlesView, { type OpenDailyPuzzle } from './DailyPuzzlesView';
 import { OpeningsSheet, PuzzleCountSheet, SparStudySheet } from './DailySheets';
+import GameLeftView from './GameLeftView';
 import MiniBoard from './MiniBoard';
 import NextMovesExercise from './NextMovesExercise';
 import PracticeView from './PracticeView';
@@ -290,16 +291,12 @@ export default function DailyView({ active, homeSignal, onOpenLibrary, onSpar, o
     const { game } = screen;
     const notes = notesAt(library, game.positionKey);
     const moveNumber = Number(game.fen.split(' ')[5]);
-    const played = game.played && numberedMove(game.fen, game.played);
-    const you = game.leftBy === 'you';
-    const who = you ? 'you' : 'your opponent';
-    const expected = [...new Set(notes?.lines.map(({ moves }) => moves[0].san))];
-    const boardFen = you ? game.fen : game.fenAfter || game.fen;
-    const sparTitle = `${notes?.source.chapterTitle || 'Game'} · move ${moveNumber}`;
+    const played = game.playedMove && numberedMove(game.fen, game.playedMove.san);
+    const sparTitle = (fen: string) => `${notes?.source.chapterTitle || 'Game'} · move ${fen.split(' ')[5]}`;
     return (
       <main className="screen daily-screen">
         <button type="button" className="back-link" onClick={() => setScreen({ name: 'check' })}>‹ Check a game</button>
-        {notes && game.notesContinue && played && you ? <NextMovesExercise
+        {notes && game.notesContinue && played && game.leftBy === 'you' ? <NextMovesExercise
           key={game.fen}
           fen={game.fen}
           orientation={game.side}
@@ -307,25 +304,12 @@ export default function DailyView({ active, homeSignal, onOpenLibrary, onSpar, o
           title={`You left your notes at move ${moveNumber}`}
           intro={`From “${notes.source.chapterTitle}”. You played ${played}. What would you play here now?`}
           gameMove={played}
+          leadUp={{ startFen: game.startFen, moves: game.leadUp }}
           nextLabel="Done"
           onNext={closeGame}
-          onSpar={() => onSpar(game.fen, sparTitle, game.side)}
+          onSpar={() => onSpar(game.fen, sparTitle(game.fen), game.side)}
           onNotesChanged={() => void refresh()}
-        /> : <div className="daily-exercise">
-          <header className="daily-exercise-heading">
-            <h1>{!played ? 'The whole game is in your notes' : game.notesContinue ? `Your opponent left your notes at move ${moveNumber}` : `Your notes stop at move ${moveNumber}`}</h1>
-            <p>{!played ? 'It ended before leaving any line you have saved.'
-              : game.notesContinue ? `You were still in your notes. Your opponent played ${played}, which isn’t in them.`
-                : `The game followed them all the way, then ${who} played ${played}.`}</p>
-          </header>
-          <span className="daily-large-board"><MiniBoard fen={boardFen} orientation={game.side} /></span>
-          {played && game.notesContinue && <p className="daily-note">Your notes cover {expected.join(', ')} here.</p>}
-          {notes?.comments.map((comment) => <blockquote className="daily-quote" key={comment}>{comment}</blockquote>)}
-          <div className="daily-actions">
-            <button type="button" className="secondary-button" onClick={() => onSpar(boardFen, sparTitle, game.side)}>Spar from here</button>
-            <button type="button" className="primary-button" onClick={closeGame}>Done</button>
-          </div>
-        </div>}
+        /> : <GameLeftView game={game} notes={notes} onSpar={(fen) => onSpar(fen, sparTitle(fen), game.side)} onDone={closeGame} />}
       </main>
     );
   }

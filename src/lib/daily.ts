@@ -362,9 +362,11 @@ export function repertoireStudy(studies: StudyRecord[], state: DailyState | null
 export interface GameCheck {
   fen: string;
   positionKey: string;
+  startFen: string;
+  /** The game's moves up to that position. */
+  leadUp: NoteMove[];
   /** The move played from that position, or undefined when the game ends inside the notes. */
-  played?: string;
-  fenAfter?: string;
+  playedMove?: NoteMove;
   /** Whether you or your opponent made the move that left the notes. */
   leftBy: 'you' | 'opponent';
   notesContinue: boolean;
@@ -399,8 +401,9 @@ export function findWhereGameLeft(library: NotesLibrary, input: string, side: Co
   return {
     fen: nodes[last].fen,
     positionKey: positionKey(nodes[last].fen),
-    played: nodes[last + 1]?.move?.san,
-    fenAfter: nodes[last + 1]?.fen,
+    startFen: tree.root.fen,
+    leadUp: nodes.slice(1, last + 1).map(toNoteMove),
+    playedMove: nodes[last + 1] && toNoteMove(nodes[last + 1]),
     leftBy: parseFen(nodes[last].fen).unwrap().turn === side ? 'you' : 'opponent',
     notesContinue: matches.some(({ node }) => node.children.length > 0),
     side,
