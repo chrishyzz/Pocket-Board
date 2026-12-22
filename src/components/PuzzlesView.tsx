@@ -25,7 +25,7 @@ export default function PuzzlesView({ puzzles, active, homeSignal, onViewInAnaly
     <div className={home ? 'screen stack' : undefined} role={home ? 'main' : undefined}>
       {home && <h1>Puzzles</h1>}
       <PuzzleSolveView puzzles={puzzles} mode={mode} active={active} onModeChange={setMode} onViewInAnalysis={onViewInAnalysis} />
-      <WoodpeckerView puzzles={puzzles} mode={mode} homeSignal={homeSignal} onModeChange={setMode} onViewInAnalysis={onViewInAnalysis} />
+      <WoodpeckerView puzzles={puzzles} mode={mode} active={active} homeSignal={homeSignal} onModeChange={setMode} onViewInAnalysis={onViewInAnalysis} />
     </div>
   );
 }

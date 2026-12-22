@@ -215,7 +215,8 @@ function isWorthShowing(node: MoveTreeNode) {
   });
 }
 
-export function buildLibrary(studies: StudyRecord[]): NotesLibrary {
+/** Chapters that are only a starting position can also borrow notes from a wider library. */
+export function buildLibrary(studies: StudyRecord[], borrowFrom?: NotesLibrary): NotesLibrary {
   const index: NotesLibrary['index'] = new Map();
   const interesting: { node: NoteNode; previousFen: string }[] = [];
   // One per final setup, from the latest start, so neighbouring moves of a line don't repeat it.
@@ -270,7 +271,8 @@ export function buildLibrary(studies: StudyRecord[]): NotesLibrary {
 
   // Chapters that are only a starting position borrow the notes saved for it elsewhere.
   for (const { fen, title, orientation } of starts) {
-    const matches = index.get(positionKey(fen))?.filter(({ node }) => node.children.length) || [];
+    const key = positionKey(fen);
+    const matches = (index.get(key) || borrowFrom?.index.get(key))?.filter(({ node }) => node.children.length) || [];
     if (!matches.length) continue;
     add('moves', matches[0], title, 'Starting position', 'positions', orientation, fen);
   }
@@ -299,13 +301,22 @@ function overlaps(left: Candidate, right: Candidate) {
   return long.length - short.length < 8 && sharedMoves(short, long) >= short.length - 2;
 }
 
-export function pickDailyItems(library: NotesLibrary, seen: Record<string, number>, random = Math.random): DailyItem[] {
+export function isOffered(library: NotesLibrary, item: DailyItem) {
+  return (item.kind === 'setup' ? library.setups : library.moves).some((candidate) => candidate.item.positionKey === item.positionKey);
+}
+
+/** Fills the day up around the items to keep. */
+export function pickDailyItems(library: NotesLibrary, seen: Record<string, number>, keep: DailyItem[] = [], random = Math.random): DailyItem[] {
+  const room = DAILY_COUNT - keep.length;
+  if (room <= 0) return keep;
+  const kept = new Set(keep.map(seenKey));
   const rank = (candidates: Candidate[]) => candidates
+    .filter(({ item }) => !kept.has(seenKey(item)))
     .map((candidate) => ({ candidate, seenAt: seen[seenKey(candidate.item)] || 0, order: random() }))
     .sort((left, right) => left.seenAt - right.seenAt || left.order - right.order)
     .map(({ candidate }) => candidate);
   const picked: Candidate[] = [];
-  const setup = rank(library.setups)[0];
+  const setup = keep.some((item) => item.kind === 'setup') ? undefined : rank(library.setups)[0];
   if (setup) picked.push(setup);
 
   const groups = new Map<string, Candidate[]>();
@@ -314,10 +325,10 @@ export function pickDailyItems(library: NotesLibrary, seen: Record<string, numbe
   // One from each chapter in turn, then relax the overlap rule if a small library runs out.
   for (const allowOverlap of [false, true]) {
     let added = true;
-    while (picked.length < DAILY_COUNT && added) {
+    while (picked.length < room && added) {
       added = false;
       for (const queue of queues) {
-        if (picked.length >= DAILY_COUNT) break;
+        if (picked.length >= room) break;
         const next = queue.findIndex((candidate) => !picked.includes(candidate)
           && (allowOverlap || !picked.some((other) => overlaps(other, candidate))));
         if (next < 0) continue;
@@ -329,7 +340,7 @@ export function pickDailyItems(library: NotesLibrary, seen: Record<string, numbe
   const items = picked.map(({ item }) => ({ ...item }));
   // Open with the main exercise and keep the piece setup second.
   if (setup && items.length > 1) items.splice(1, 0, items.shift()!);
-  return items;
+  return [...keep, ...items];
 }
 
 export function todayKey(date = new Date()) {

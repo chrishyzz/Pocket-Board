@@ -1,10 +1,10 @@
-import type { Color } from 'chessops/types';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import BottomTabs, { type AppTab } from './components/BottomTabs';
 import AnalysisView from './components/AnalysisView';
 import DailyView from './components/DailyView';
 import PuzzlesView from './components/PuzzlesView';
 import StudyView, { type LibraryTool } from './components/StudyView';
+import type { SparStart } from './components/SparringView';
 import { db, type PuzzleRecord } from './db';
 import { ensurePuzzleCatalog } from './puzzleData';
 
@@ -25,7 +25,7 @@ export default function App() {
   const [cameFrom, setCameFrom] = useState<AppTab | null>(null);
   const [openTool, setOpenTool] = useState<OpenTool | null>(null);
   const [choosingStudyPosition, setChoosingStudyPosition] = useState(false);
-  const [sparringPosition, setSparringPosition] = useState<{ fen: string; title: string; color?: Color } | null>(null);
+  const [sparringPosition, setSparringPosition] = useState<SparStart | null>(null);
   const [puzzles, setPuzzles] = useState<PuzzleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -52,8 +52,8 @@ export default function App() {
     window.scrollTo(0, 0);
   }
 
-  function sparFrom(fen: string, title: string, color?: Color) {
-    setSparringPosition({ fen, title, color });
+  function sparFrom(fen: string, title: string, color?: SparStart['color'], daily?: SparStart['daily']) {
+    setSparringPosition({ fen, title, color, daily });
     changeTab('spar', choosingStudyPosition ? null : tab);
   }
 
@@ -76,8 +76,6 @@ export default function App() {
         <DailyView
           active={tab === 'today'}
           homeSignal={homeTaps.today}
-          onOpenPuzzles={() => changeTab('puzzles', null)}
-          onOpenSpar={() => changeTab('spar', null)}
           onOpenLibrary={() => changeTab('library', null)}
           onSpar={sparFrom}
           onViewInAnalysis={analysePuzzle}

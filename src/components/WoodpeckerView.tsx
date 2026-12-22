@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { db, type PuzzleAttempt, type PuzzleRecord, type WoodpeckerSet } from '../db';
+import { advanceSet } from '../lib/woodpecker';
 import HoldButton from './HoldButton';
 import NewSetForm, { type NewSetRequest } from './NewSetForm';
 import PuzzleSolver from './PuzzleSolver';
@@ -9,6 +10,7 @@ import { ActionSheet, NameSheet, type SheetAction } from './Sheet';
 interface WoodpeckerViewProps {
   puzzles: PuzzleRecord[];
   mode: PuzzleMode;
+  active: boolean;
   /** Changes when the person asks to return to the first screen. */
   homeSignal: number;
   onModeChange: (mode: PuzzleMode) => void;
@@ -40,7 +42,7 @@ function shuffled<T>(items: T[]) {
   return copy;
 }
 
-export default function WoodpeckerView({ puzzles, mode, homeSignal, onModeChange, onViewInAnalysis }: WoodpeckerViewProps) {
+export default function WoodpeckerView({ puzzles, mode, active, homeSignal, onModeChange, onViewInAnalysis }: WoodpeckerViewProps) {
   const [page, setPageState] = useState<WoodpeckerPage>('home');
   const [sets, setSets] = useState<WoodpeckerSet[]>([]);
   const [activeSet, setActiveSet] = useState<WoodpeckerSet | null>(null);
@@ -97,16 +99,26 @@ export default function WoodpeckerView({ puzzles, mode, homeSignal, onModeChange
     setSets(await db.woodpeckerSets.orderBy('createdAt').reverse().toArray());
   }
 
+  /** Today can move a set on, so what is open here may be behind. */
+  async function catchUp() {
+    await refreshSets();
+    const current = activeSetRef.current;
+    if (page !== 'run' || current?.id === undefined) return;
+    const saved = await db.woodpeckerSets.get(current.id);
+    if (saved && (saved.currentIndex !== current.currentIndex || saved.cycle !== current.cycle)) await openSet(saved);
+    else await resumeCycleTimer();
+  }
+
   useEffect(() => {
-    void refreshSets();
-  }, []);
+    if (active) void catchUp();
+  }, [active]);
 
   useEffect(() => {
     if (homeSignal && page !== 'home') void returnToSets();
   }, [homeSignal]);
 
   useEffect(() => {
-    if (page !== 'run') return;
+    if (page !== 'run' || !active) return;
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') void pauseCycleTimer();
@@ -118,7 +130,7 @@ export default function WoodpeckerView({ puzzles, mode, homeSignal, onModeChange
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       void pauseCycleTimer();
     };
-  }, [page]);
+  }, [page, active]);
 
   async function openSet(source: WoodpeckerSet) {
     const set = { ...source, cycleStartedAt: Date.now(), cycleElapsedMs: source.cycleElapsedMs || 0 };
@@ -208,29 +220,8 @@ export default function WoodpeckerView({ puzzles, mode, homeSignal, onModeChange
     };
     await db.attempts.add(attempt);
 
-    const nextIndex = activeSet.currentIndex + 1;
-    let updated: WoodpeckerSet;
-    if (nextIndex >= activeSet.puzzleIds.length) {
-      const durationMs = (activeSet.cycleElapsedMs || 0) + Math.max(0, Date.now() - (activeSet.cycleStartedAt || Date.now()));
-      updated = {
-        ...activeSet,
-        currentIndex: 0,
-        cycle: activeSet.cycle + 1,
-        cycleStartedAt: undefined,
-        cycleElapsedMs: 0,
-        cycleMistakes: {},
-        cycles: [...activeSet.cycles, {
-          number: activeSet.cycle,
-          durationMs,
-          mistakesByPuzzle: { ...activeSet.cycleMistakes, [activePuzzle.id]: result.mistakes },
-          completedAt: new Date().toISOString(),
-        }],
-      };
-      setNotice(`Round ${activeSet.cycle} finished in ${bestCycleTime({ ...activeSet, cycles: [...activeSet.cycles, { number: activeSet.cycle, durationMs, mistakesByPuzzle: activeSet.cycleMistakes, completedAt: new Date().toISOString() }] })}.`);
-    } else {
-      updated = { ...activeSet, currentIndex: nextIndex };
-      setNotice('');
-    }
+    const updated = advanceSet(activeSet, activePuzzle.id, result.mistakes);
+    setNotice(updated.cycle > activeSet.cycle ? `Round ${activeSet.cycle} finished in ${bestCycleTime(updated)}.` : '');
     await db.woodpeckerSets.put(updated);
     updateActiveSet(updated);
     setPuzzleComplete(true);
