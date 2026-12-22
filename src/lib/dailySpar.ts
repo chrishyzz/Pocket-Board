@@ -33,6 +33,18 @@ export function sparPositions(study: StudyRecord): SparPosition[] {
   return [...found.values()];
 }
 
+/** The position after this one in its study, starting over after the last. The preferred study is looked in first. */
+export function nextSparPosition(studies: StudyRecord[], startFen: string, preferredStudyId?: number) {
+  const key = positionKey(startFen);
+  for (const study of [...studies].sort((left, right) => Number(right.id === preferredStudyId) - Number(left.id === preferredStudyId))) {
+    // Saved sparring games also start from a position, but they aren't a set to work through.
+    const positions = sparPositions({ ...study, chapters: study.chapters.filter(({ headers }) => headers.Event !== 'Sparring') });
+    const index = positions.findIndex((position) => position.key === key);
+    if (index >= 0 && positions.length > 1) return positions[(index + 1) % positions.length];
+  }
+  return undefined;
+}
+
 /** Today's position. One left unplayed waits, and `another` moves on from one that is done. */
 export function prepareSpar(another = false): Promise<DailyRoutine> {
   return db.transaction('rw', db.dailyRoutine, db.studies, async () => {
@@ -68,16 +80,19 @@ export function saveSparSettings(sparSettings: SparSettings) {
   });
 }
 
-/** Any finished game from today's position counts, wherever it was started. */
+/** Any finished game from the chosen study counts as played, and one from today's position also finishes today's sparring. */
 export function recordSparFinished(startFen: string) {
-  return db.transaction('rw', db.dailyRoutine, async () => {
+  return db.transaction('rw', db.dailyRoutine, db.studies, async () => {
     const routine = await loadRoutine();
     const { spar } = routine;
-    if (!spar || spar.positionKey !== positionKey(startFen)) return;
+    const key = positionKey(startFen);
+    const isToday = spar?.positionKey === key;
+    const study = routine.sparStudyId === undefined ? undefined : await db.studies.get(routine.sparStudyId);
+    if (!isToday && !(study && sparPositions(study).some((position) => position.key === key))) return;
     await db.dailyRoutine.put({
       ...routine,
-      spar: { ...spar, date: todayKey(), done: true },
-      sparPlayed: { ...routine.sparPlayed, [spar.positionKey]: Date.now() },
+      spar: spar && isToday ? { ...spar, date: todayKey(), done: true } : spar,
+      sparPlayed: { ...routine.sparPlayed, [key]: Date.now() },
     });
   });
 }

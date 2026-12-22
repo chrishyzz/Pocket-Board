@@ -12,7 +12,8 @@ import { legalDestinations, normalizeUci } from '../lib/boardMoves';
 import { makeSparringPgn, normalizeFen, parseSparringPositions, resultAfterMove, saveSparringGameToStudy } from '../lib/sparring';
 import { SparringStockfish } from '../lib/sparringStockfish';
 import { plyOf } from '../lib/daily';
-import { recordSparFinished, saveSparSettings } from '../lib/dailySpar';
+import { nextSparPosition, recordSparFinished, saveSparSettings } from '../lib/dailySpar';
+import { loadRoutine } from '../lib/dailyRoutine';
 import ChessBoard from './ChessBoard';
 import HoldButton from './HoldButton';
 import MiniBoard from './MiniBoard';
@@ -166,6 +167,9 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
   const botRequestId = useRef(0);
   const [positions, setPositions] = useState<SparringPosition[]>([]);
   const [studies, setStudies] = useState<StudyRecord[]>([]);
+  const [sparStudyId, setSparStudyId] = useState<number>();
+  /** Reached from today's position with Next position, so the way back to Today stays. */
+  const [steppedFen, setSteppedFen] = useState('');
   const [selectedPositionId, setSelectedPositionId] = useState<number | null>(null);
   const [customPosition, setCustomPosition] = useState<SparringPosition | null>(null);
   const [opponent, setOpponent] = useState<Opponent>('maia');
@@ -187,15 +191,17 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
   const [savedMessage, setSavedMessage] = useState('');
   const [saveStudyId, setSaveStudyId] = useState('');
   const [newStudyTitle, setNewStudyTitle] = useState(DEFAULT_SAVE_TITLE);
-  const [openSheet, setOpenSheet] = useState<'opponent' | 'fen' | 'save' | 'pgn' | null>(null);
+  const [openSheet, setOpenSheet] = useState<'opponent' | 'fen' | 'save' | 'pgn' | 'again' | null>(null);
   const [heldPosition, setHeldPosition] = useState<SparringPosition | null>(null);
   const [error, setError] = useState('');
 
   async function refreshLibrary() {
-    const [savedPositions, savedStudies] = await Promise.all([
+    const [savedPositions, savedStudies, routine] = await Promise.all([
       db.sparringPositions.orderBy('importedAt').reverse().toArray(),
       db.studies.orderBy('updatedAt').reverse().toArray(),
+      loadRoutine(),
     ]);
+    setSparStudyId(routine.sparStudyId);
     setPositions(savedPositions);
     setStudies(savedStudies);
     if (selectedPositionId === null && savedPositions[0]?.id !== undefined) setSelectedPositionId(savedPositions[0].id);
@@ -268,7 +274,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
     return () => window.clearInterval(timer);
   }, []);
 
-  const isDaily = !!studyPosition?.daily && customPosition?.fen === studyPosition.fen;
+  const isDaily = !!studyPosition?.daily && !!customPosition && [studyPosition.fen, steppedFen].includes(customPosition.fen);
   const selectedPosition = customPosition || positions.find((item) => item.id === selectedPositionId) || STARTING_POSITION;
   const destinations = useMemo(() => game ? legalDestinations(game.position) : undefined, [game?.position]);
   const lastMove = useMemo<[Key, Key] | undefined>(() => {
@@ -276,6 +282,11 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
     const move = uci ? parseUci(uci) : undefined;
     return move && 'from' in move ? [makeSquare(move.from), makeSquare(move.to)] : undefined;
   }, [game?.moves]);
+
+  const nextPosition = useMemo(
+    () => game?.result ? nextSparPosition(studies, game.initialFen, sparStudyId) : undefined,
+    [game?.result, game?.initialFen, studies, sparStudyId],
+  );
 
   function publishGame(next: SparringGame) {
     gameRef.current = next;
@@ -311,7 +322,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
     }
   }
 
-  async function startGame(position: SparringPosition) {
+  async function startGame(position: SparringPosition, color = userColor) {
     botRequestId.current += 1;
     botThinkingRef.current = false;
     setBotThinking(false);
@@ -338,7 +349,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
       const nextGame: SparringGame = {
         position: chessPosition,
         initialFen: fen,
-        userColor,
+        userColor: color,
         opponent,
         elo: clampMaiaElo(maiaElo),
         stockfishLevel,
@@ -352,13 +363,44 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
       clockLastUpdated.current = performance.now();
       publishGame(nextGame);
       setPage('game');
+      window.scrollTo(0, 0);
       if (isDaily && opponent === 'maia') void saveSparSettings({ elo: nextGame.elo, minutes: timed ? minutes : 0, increment }).catch((failure: unknown) => console.error('The sparring settings could not be saved.', failure));
       setSaveStudyId(studies.find((study) => study.title === DEFAULT_SAVE_TITLE)?.id?.toString() || '');
       setNewStudyTitle(DEFAULT_SAVE_TITLE);
-      if (chessPosition.turn !== userColor) void playOpponentMove();
+      if (chessPosition.turn !== color) void playOpponentMove();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not start this sparring game.');
     }
+  }
+
+  /** Puts the choices back to how this game was set up. */
+  function matchThisGame() {
+    if (!game) return;
+    setOpponent(game.opponent);
+    setMaiaElo(game.elo);
+    setStockfishLevel(game.stockfishLevel);
+    setUserColor(game.userColor);
+    setTimed(!!game.timeControl);
+    if (game.timeControl) {
+      setMinutes(game.timeControl.minutes);
+      setIncrement(game.timeControl.increment);
+    }
+  }
+
+  function askToPlayAgain() {
+    matchThisGame();
+    setOpenSheet('again');
+  }
+
+  function playNext() {
+    if (!nextPosition) return;
+    const { fen, title, color } = nextPosition;
+    const position: SparringPosition = { fen, title, pgn: '', importedAt: Date.now() };
+    setCustomPosition(position);
+    setSelectedPositionId(null);
+    setUserColor(color);
+    if (isDaily) setSteppedFen(fen);
+    void startGame(position, color);
   }
 
   function recordMove(uci: string) {
@@ -602,6 +644,27 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
     setError('');
   }
 
+  const gameSettings = (
+    <div className="stack">
+      <div className="choice-row" role="group" aria-label="Opponent">
+        {([['maia', 'Maia', 'Plays like a person'], ['stockfish', 'Stockfish', 'Computer engine']] as const).map(([value, label, detail]) => <button type="button" key={value} className={opponent === value ? 'active' : ''} aria-pressed={opponent === value} onClick={() => setOpponent(value)}>{label}<small>{detail}</small></button>)}
+      </div>
+      {opponent === 'maia'
+        ? <Slider label="Strength" note="About the same as a Lichess rating" min={MIN_MAIA_ELO} max={MAX_MAIA_ELO} step={MAIA_ELO_STEP} value={clampMaiaElo(maiaElo)} onChange={(value) => setMaiaElo(clampMaiaElo(value))} />
+        : <Slider label="Strength" min={0} max={20} step={1} value={stockfishLevel} onChange={setStockfishLevel} />}
+      <div className="field" role="group" aria-label="You play"><span>You play</span><div className="choice-row">
+        {(['white', 'black'] as const).map((value) => <button type="button" key={value} className={userColor === value ? 'active' : ''} aria-pressed={userColor === value} onClick={() => setUserColor(value)}>{value === 'white' ? 'White' : 'Black'}</button>)}
+      </div></div>
+      <label className="field inline"><span>Clock</span><select className="text-input" value={timed ? minutes : ''} onChange={(event) => { setTimed(!!event.target.value); if (event.target.value) setMinutes(Number(event.target.value)); }}>
+        <option value="">None</option>
+        {[1, 3, 5, 10, 15, 30].map((value) => <option key={value} value={value}>{value} {value === 1 ? 'minute' : 'minutes'}</option>)}
+      </select></label>
+      {timed && <label className="field inline"><span>Added each move</span><select className="text-input" value={increment} onChange={(event) => setIncrement(Number(event.target.value))}>
+        {[0, 1, 2, 5].map((value) => <option key={value} value={value}>{value} {value === 1 ? 'second' : 'seconds'}</option>)}
+      </select></label>}
+    </div>
+  );
+
   if (page === 'game' && game) {
     const engineName = game.opponent === 'maia' ? 'Maia' : 'Stockfish';
     const backToToday = isDaily && game.result ? back?.onBack : undefined;
@@ -622,7 +685,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
           <MoreMenu title="This game" actions={[
             { label: 'Flip the board', onSelect: flip },
             ...(game.result ? [{ label: 'Show the PGN', onSelect: () => setOpenSheet('pgn') }] : [
-              { label: 'Start again', onSelect: () => void startGame(selectedPosition) },
+              { label: 'Start again', onSelect: askToPlayAgain },
               { label: 'Resign', danger: true, onSelect: resign },
             ]),
           ]} />
@@ -653,19 +716,26 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
           })}
         </p>}
         {backToToday && <button type="button" className="primary-button wide" onClick={backToToday}>Back to Today</button>}
+        {nextPosition && <button type="button" className={`${backToToday ? 'secondary' : 'primary'}-button wide`} onClick={playNext}>Next position</button>}
         {(canTakeBack || canClaimDraw || game.result) && <div className={[canTakeBack, canClaimDraw, game.result].filter(Boolean).length > 1 ? 'button-pair' : 'stack'}>
           {canTakeBack && <button type="button" className="secondary-button" onClick={takeback}>Take back</button>}
           {canClaimDraw && <button type="button" className="secondary-button" onClick={claimDraw}>Claim a draw</button>}
-          {game.result && <button type="button" className="secondary-button" onClick={() => void startGame(selectedPosition)}>Play again</button>}
+          {game.result && <button type="button" className="secondary-button" onClick={askToPlayAgain}>Play again</button>}
         </div>}
         {game.result && (savedMessage ? <p className="success-message" role="status">{savedMessage}</p> : <>
-          <button type="button" className={`${backToToday ? 'secondary' : 'primary'}-button wide`} onClick={() => void saveGame()} disabled={saving}>{saving ? 'Saving…' : 'Save game'}</button>
+          <button type="button" className={`${backToToday || nextPosition ? 'secondary' : 'primary'}-button wide`} onClick={() => void saveGame()} disabled={saving}>{saving ? 'Saving…' : 'Save game'}</button>
           <div className="section-row"><span className="note">Saves to “{saveTarget}”</span><button type="button" className="text-button" aria-label="Change where it saves" onClick={() => setOpenSheet('save')}>Change</button></div>
         </>)}
         {openSheet === 'save' && <Sheet title="Save to" onClose={() => setOpenSheet(null)}>
           <div className="stack">
             <label className="field"><span>Study</span><select className="text-input" value={saveStudyId} onChange={(event) => setSaveStudyId(event.target.value)}><option value="">A new study</option>{studies.map((study) => <option key={study.id} value={study.id}>{study.title}</option>)}</select></label>
             {!saveStudyId && <label className="field"><span>Name</span><input className="text-input" value={newStudyTitle} onChange={(event) => setNewStudyTitle(event.target.value)} /></label>}
+          </div>
+        </Sheet>}
+        {openSheet === 'again' && <Sheet title="Play again" closeLabel="Cancel" onClose={() => { matchThisGame(); setOpenSheet(null); }}>
+          <div className="stack">
+            {gameSettings}
+            <button type="button" className="primary-button wide" onClick={() => void startGame(selectedPosition).then(() => setOpenSheet(null))} disabled={loadingModel}>{loadingModel ? 'Getting Maia ready…' : 'Start'}</button>
           </div>
         </Sheet>}
         {openSheet === 'pgn' && <Sheet title="PGN" onClose={() => setOpenSheet(null)}><pre className="pgn-text">{pgn}</pre></Sheet>}
@@ -731,24 +801,7 @@ export default function SparringView({ studyPosition, homeSignal, back, onChoose
       {error && <p className="error-message" role="alert">{error}</p>}
       {savedMessage && <p className="success-message" role="status">{savedMessage}</p>}
       {openSheet === 'opponent' && <Sheet title="Opponent" onClose={() => setOpenSheet(null)}>
-        <div className="stack">
-          <div className="choice-row" role="group" aria-label="Opponent">
-            {([['maia', 'Maia', 'Plays like a person'], ['stockfish', 'Stockfish', 'Computer engine']] as const).map(([value, label, detail]) => <button type="button" key={value} className={opponent === value ? 'active' : ''} aria-pressed={opponent === value} onClick={() => setOpponent(value)}>{label}<small>{detail}</small></button>)}
-          </div>
-          {opponent === 'maia'
-            ? <Slider label="Strength" note="About the same as a Lichess rating" min={MIN_MAIA_ELO} max={MAX_MAIA_ELO} step={MAIA_ELO_STEP} value={clampMaiaElo(maiaElo)} onChange={(value) => setMaiaElo(clampMaiaElo(value))} />
-            : <Slider label="Strength" min={0} max={20} step={1} value={stockfishLevel} onChange={setStockfishLevel} />}
-          <div className="field" role="group" aria-label="You play"><span>You play</span><div className="choice-row">
-            {(['white', 'black'] as const).map((value) => <button type="button" key={value} className={userColor === value ? 'active' : ''} aria-pressed={userColor === value} onClick={() => setUserColor(value)}>{value === 'white' ? 'White' : 'Black'}</button>)}
-          </div></div>
-          <label className="field inline"><span>Clock</span><select className="text-input" value={timed ? minutes : ''} onChange={(event) => { setTimed(!!event.target.value); if (event.target.value) setMinutes(Number(event.target.value)); }}>
-            <option value="">None</option>
-            {[1, 3, 5, 10, 15, 30].map((value) => <option key={value} value={value}>{value} {value === 1 ? 'minute' : 'minutes'}</option>)}
-          </select></label>
-          {timed && <label className="field inline"><span>Added each move</span><select className="text-input" value={increment} onChange={(event) => setIncrement(Number(event.target.value))}>
-            {[0, 1, 2, 5].map((value) => <option key={value} value={value}>{value} {value === 1 ? 'second' : 'seconds'}</option>)}
-          </select></label>}
-        </div>
+        {gameSettings}
       </Sheet>}
     </main>
   );

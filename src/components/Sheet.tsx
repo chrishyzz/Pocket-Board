@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom';
 
 interface SheetProps {
   title: string;
+  closeLabel?: string;
   onClose: () => void;
   children: ReactNode;
 }
 
 /** A panel that slides over the bottom of the screen, for options that don't need to be in view all the time. */
-export default function Sheet({ title, onClose, children }: SheetProps) {
+export default function Sheet({ title, closeLabel = 'Done', onClose, children }: SheetProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLElement>(null);
   const close = useRef(onClose);
@@ -46,7 +47,7 @@ export default function Sheet({ title, onClose, children }: SheetProps) {
       <section className="sheet" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={panelRef}>
         <header className="sheet-heading">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="text-button" onClick={onClose}>Done</button>
+          <button type="button" className="text-button" onClick={onClose}>{closeLabel}</button>
         </header>
         {children}
       </section>
